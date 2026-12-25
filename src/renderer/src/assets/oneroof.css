@@ -1,27 +1,386 @@
-html, body, #root { margin: 0; height: 100%; }
-body { font-family: system-ui, sans-serif; }
+/* ───────────── OneRoof design tokens ─────────────
+   Canvas: deep slate-blue, like a drafting table at night.
+   Each block type has its own colour (Blender-style headers),
+   so you can tell blocks apart at a glance, even zoomed out. */
+:root {
+  --canvas: #131a24;
+  --grid: #2a3547;
+  --surface: #1b2330;
+  --surface-sunken: #141b25;
+  --line: #2c374a;
+  --line-strong: #3b4860;
+  --text: #e4e9f1;
+  --text-muted: #8996ab;
+  --focus: #7eb0ff;
 
-.node {
-  background: #1e1e24; color: #eee;
-  border: 1px solid #3a3a44; border-radius: 10px;
-  padding: 12px; min-width: 200px;
+  --code: #e0a458; /* amber, a folder on a desk */
+  --github: #a393eb; /* soft violet */
+  --ok: #4cc38a;
+  --error: #f08080;
+  --busy: #7eb0ff;
+
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
 }
-.node-title { font-weight: 600; margin-bottom: 8px; }
-.node input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
 
-.node-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.user-chip { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; opacity: 0.85; }
-.user-chip img { width: 18px; height: 18px; border-radius: 50%; }
-.device-code { font-family: monospace; font-size: 22px; letter-spacing: 2px; margin: 6px 0; }
-.node-error { color: #ff7b7b; font-size: 12px; margin-top: 6px; max-width: 220px; }
-.visibility { display: flex; gap: 12px; margin-bottom: 6px; }
-.visibility input { width: auto; margin: 0 4px 0 0; }
-.visibility label { display: flex; align-items: center; }
-.link-button { background: none; border: none; color: #8ab4ff; padding: 0; cursor: pointer; font-size: 12px; }
+html,
+body,
+#root,
+.app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+body {
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+}
 
-.push-button { width: 100%; margin: 4px 0 6px; padding: 6px; background: #238636; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
-.push-button:hover { background: #2ea043; }
-.push-progress { font-size: 12px; margin: 6px 0; opacity: 0.9; }
-.push-done { color: #3fb950; font-size: 12px; margin-bottom: 6px; }
-.repo-link { font-size: 12px; margin-bottom: 6px; }
-.repo-link a { color: #8ab4ff; }
+/* ───────────── Canvas (React Flow theme variables) ───────────── */
+.react-flow.dark {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--grid);
+  --xy-edge-stroke: #4b5a75;
+  --xy-edge-stroke-selected: var(--focus);
+  --xy-edge-stroke-width: 2;
+  --xy-connectionline-stroke: var(--focus);
+  --xy-connectionline-stroke-width: 2;
+  --xy-handle-background-color: var(--surface);
+  --xy-handle-border-color: var(--line-strong);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: #243042;
+  --xy-controls-button-color: var(--text-muted);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--line);
+  --xy-controls-box-shadow: none;
+  --xy-minimap-background-color: var(--surface-sunken);
+  --xy-minimap-mask-background-color: rgba(19, 26, 36, 0.7);
+  --xy-attribution-background-color: transparent;
+}
+
+.react-flow__controls {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.react-flow__minimap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.react-flow__attribution {
+  opacity: 0.35;
+}
+
+/* A pushed connection glows green: "this link is live" */
+.react-flow__edge.edge--live .react-flow__edge-path {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+}
+
+/* ───────────── Blocks ───────────── */
+.node {
+  --accent: var(--line-strong);
+  width: 252px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
+  font-size: 13px;
+  line-height: 1.45;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.node--code {
+  --accent: var(--code);
+}
+.node--github {
+  --accent: var(--github);
+}
+
+.react-flow__node.selected .node {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 10px 30px -12px rgba(0, 0, 0, 0.6);
+}
+
+.node-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px 11px 0 0;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 13px;
+}
+.node-header > span:first-of-type {
+  color: var(--text);
+}
+
+.node-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+/* Handles take the block's colour, so the direction of the flow reads clearly */
+.node .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  border: 3px solid var(--canvas);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ───────────── Text ───────────── */
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+.hint--todo::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
+  vertical-align: 1px;
+}
+
+.project-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: -6px;
+}
+.project-path {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl; /* keeps the end of the path (the useful part) visible */
+  text-align: left;
+}
+
+/* Status lines: a coloured dot plus a short sentence */
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dot, var(--text-muted));
+}
+.status--ok {
+  --dot: var(--ok);
+}
+.status--idle {
+  --dot: var(--text-muted);
+  color: var(--text-muted);
+}
+.status--busy {
+  --dot: var(--busy);
+}
+.status--busy::before {
+  animation: pulse 1s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.message {
+  font-size: 12.5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+}
+.message--ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.message--error {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+/* ───────────── Inputs ───────────── */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.field-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.node input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+}
+.node input::placeholder {
+  color: #5d6a80;
+}
+.node input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Private / Public switch */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  gap: 3px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.segmented button {
+  padding: 5px 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.segmented button.is-active {
+  color: var(--text);
+  background: #273246;
+}
+
+/* ───────────── Buttons ───────────── */
+.btn {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.btn--primary {
+  color: #0e1a14;
+  background: var(--ok);
+}
+.btn--primary:hover {
+  background: #5fd39b;
+}
+.btn--secondary {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.btn--secondary:hover {
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+}
+.btn--ghost {
+  color: var(--text-muted);
+  background: transparent;
+  border-color: var(--line);
+  font-weight: 500;
+}
+.btn--ghost:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+.btn-link {
+  align-self: flex-start;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.btn-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.node button:focus-visible,
+.node a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ───────────── GitHub bits ───────────── */
+.user-chip {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font);
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.user-chip img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.device-code {
+  padding: 10px;
+  text-align: center;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 22px;
+  letter-spacing: 3px;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+}
+
+.repo-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  text-decoration: none;
+}
+.repo-link::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.repo-link:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

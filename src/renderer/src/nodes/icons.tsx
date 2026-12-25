@@ -1,0 +1,32 @@
+// Small line icons drawn for OneRoof (inherit color from the parent via currentColor)
+
+type IconProps = { size?: number }
+
+export function FolderIcon({ size = 15 }: IconProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h3.1l1.6 1.6h4.8c.83 0 1.5.67 1.5 1.5v6.4c0 .83-.67 1.5-1.5 1.5H3.25c-.83 0-1.5-.67-1.5-1.5v-8Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function RepoIcon({ size = 15 }: IconProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="4.5" cy="3.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="4.5" cy="12.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="11.5" cy="6" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M4.5 5.25v5.5M11.5 7.75c0 2-2 2.75-4.5 3.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}

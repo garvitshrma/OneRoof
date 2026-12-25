@@ -8,6 +8,7 @@ import {
   type Node,
   type NodeProps
 } from '@xyflow/react'
+import { RepoIcon } from './icons'
 
 type GithubNodeData = {
   repoName?: string
@@ -113,7 +114,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
       })
       updateNodeData(id, { repoUrl: result.repoUrl, repoFullName: result.fullName })
       updateNodeData(connection.source, { isGitRepo: true })
-      updateEdge(connection.edgeId, { style: { stroke: '#3fb950', strokeWidth: 2 } })
+      updateEdge(connection.edgeId, { className: 'edge--live' })
       setPush({ status: 'done', filesChanged: result.filesChanged })
     } catch (err) {
       setPush({ status: 'error', error: cleanError(err, 'Push failed') })
@@ -134,109 +135,112 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
     setAuth({ status: 'signed-out' })
   }
 
+  const visibility = data.visibility ?? 'private'
+
   return (
-    <div className="node">
+    <div className="node node--github">
       <Handle type="target" position={Position.Left} />
 
-      <div className="node-title node-title-row">
-        <span>🐙 GitHub</span>
+      <div className="node-header">
+        <RepoIcon />
+        <span>GitHub</span>
         {auth.status === 'signed-in' && (
-          <span className="user-chip">
+          <span className="user-chip" title={auth.user.name ?? auth.user.login}>
             <img src={auth.user.avatarUrl} alt="" />
             {auth.user.login}
           </span>
         )}
       </div>
 
-      {auth.status === 'loading' && <small style={{ opacity: 0.6 }}>Checking sign-in…</small>}
+      <div className="node-body">
+        {auth.status === 'loading' && <p className="hint">Checking sign-in…</p>}
 
-      {auth.status === 'signed-out' && (
-        <>
-          <button className="nodrag" onClick={signIn}>
-            Sign in with GitHub
-          </button>
-          {auth.error && <div className="node-error">{auth.error}</div>}
-        </>
-      )}
+        {auth.status === 'signed-out' && (
+          <>
+            <p className="hint">Sign in once to create repos and push code from here.</p>
+            <button className="nodrag btn btn--secondary" onClick={signIn}>
+              Sign in with GitHub
+            </button>
+            {auth.error && <div className="message message--error">{auth.error}</div>}
+          </>
+        )}
 
-      {auth.status === 'waiting' && (
-        <div>
-          <div style={{ opacity: 0.8 }}>Enter this code in the GitHub window:</div>
-          <div className="device-code">{auth.userCode}</div>
-          <small style={{ opacity: 0.6 }}>Already copied, just paste it (Ctrl+V).</small>
-          <div style={{ marginTop: 6 }}>
-            <button className="nodrag" onClick={cancel}>
+        {auth.status === 'waiting' && (
+          <>
+            <p className="hint">Paste this code in the GitHub window. It&apos;s already copied.</p>
+            <div className="device-code">{auth.userCode}</div>
+            <button className="nodrag btn btn--ghost" onClick={cancel}>
               Cancel
             </button>
-          </div>
-        </div>
-      )}
+          </>
+        )}
 
-      {auth.status === 'signed-in' && (
-        <>
-          <input
-            className="nodrag"
-            placeholder="Repo name"
-            value={data.repoName ?? ''}
-            onChange={(e) => updateNodeData(id, { repoName: e.target.value })}
-          />
-          <input
-            className="nodrag"
-            placeholder="Description (optional)"
-            value={data.description ?? ''}
-            onChange={(e) => updateNodeData(id, { description: e.target.value })}
-          />
-          <div className="nodrag visibility">
-            <label>
+        {auth.status === 'signed-in' && (
+          <>
+            <label className="field">
+              <span className="field-label">Repo name</span>
               <input
-                type="radio"
-                checked={(data.visibility ?? 'private') === 'private'}
-                onChange={() => updateNodeData(id, { visibility: 'private' })}
+                className="nodrag"
+                placeholder="my-app"
+                value={data.repoName ?? ''}
+                onChange={(e) => updateNodeData(id, { repoName: e.target.value })}
               />
-              Private
             </label>
-            <label>
+            <label className="field">
+              <span className="field-label">Description (optional)</span>
               <input
-                type="radio"
-                checked={data.visibility === 'public'}
-                onChange={() => updateNodeData(id, { visibility: 'public' })}
+                className="nodrag"
+                placeholder="What does it do?"
+                value={data.description ?? ''}
+                onChange={(e) => updateNodeData(id, { description: e.target.value })}
               />
-              Public
             </label>
-          </div>
-          {data.repoUrl && (
-            <div className="repo-link">
-              ✓{' '}
-              <a href={data.repoUrl} target="_blank" rel="noreferrer">
+
+            <div className="segmented nodrag" role="radiogroup" aria-label="Visibility">
+              {(['private', 'public'] as const).map((option) => (
+                <button
+                  key={option}
+                  role="radio"
+                  aria-checked={visibility === option}
+                  className={visibility === option ? 'is-active' : ''}
+                  onClick={() => updateNodeData(id, { visibility: option })}
+                >
+                  {option === 'private' ? 'Private' : 'Public'}
+                </button>
+              ))}
+            </div>
+
+            {data.repoUrl && (
+              <a className="repo-link" href={data.repoUrl} target="_blank" rel="noreferrer">
                 {data.repoFullName}
               </a>
-            </div>
-          )}
+            )}
 
-          {push.status === 'pushing' ? (
-            <div className="push-progress">⏳ {push.message}</div>
-          ) : missing ? (
-            <small style={{ opacity: 0.6, display: 'block', marginBottom: 6 }}>{missing}</small>
-          ) : (
-            <button className="nodrag push-button" onClick={pushCode}>
-              {data.repoUrl ? 'Push changes' : 'Push to GitHub'}
+            {push.status === 'pushing' ? (
+              <div className="status status--busy">{push.message}</div>
+            ) : missing ? (
+              <p className="hint hint--todo">{missing}</p>
+            ) : (
+              <button className="nodrag btn btn--primary" onClick={pushCode}>
+                {data.repoUrl ? 'Push changes' : 'Push to GitHub'}
+              </button>
+            )}
+
+            {push.status === 'done' && (
+              <div className="message message--ok">
+                {push.filesChanged > 0
+                  ? `Pushed ${push.filesChanged} file${push.filesChanged === 1 ? '' : 's'}`
+                  : 'Already up to date'}
+              </div>
+            )}
+            {push.status === 'error' && <div className="message message--error">{push.error}</div>}
+
+            <button className="nodrag btn-link" onClick={signOut}>
+              Sign out
             </button>
-          )}
-
-          {push.status === 'done' && (
-            <div className="push-done">
-              {push.filesChanged > 0
-                ? `Pushed ${push.filesChanged} file${push.filesChanged === 1 ? '' : 's'} ✓`
-                : 'Already up to date ✓'}
-            </div>
-          )}
-          {push.status === 'error' && <div className="node-error">{push.error}</div>}
-
-          <button className="nodrag link-button" onClick={signOut}>
-            Sign out
-          </button>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   )
 }
