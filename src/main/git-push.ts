@@ -1,0 +1,238 @@
+import { ipcMain } from 'electron'
+import fs from 'fs'
+import { join, resolve } from 'path'
+import git from 'isomorphic-git'
+import http from 'isomorphic-git/http/node'
+import { getToken } from './github'
+
+// --- Least privilege: only push folders the user actually picked in the dialog ---
+
+const pickedFolders = new Set<string>()
+
+export function rememberPickedFolder(folderPath: string): void {
+  pickedFolders.add(resolve(folderPath))
+}
+
+// --- Types shared with the renderer ---
+
+export type PushRequest = {
+  nodeId: string
+  folderPath: string
+  repoName: string
+  description?: string
+  visibility: 'private' | 'public'
+}
+
+export type PushResult = {
+  repoUrl: string
+  fullName: string
+  filesChanged: number
+}
+
+type Report = (message: string) => void
+
+// GitHub's rules for repo names (letters, numbers, . _ -)
+const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/
+
+// Always keep these out of GitHub (secrets and huge generated folders)
+const MUST_IGNORE = ['node_modules/', '.env', '.env.local', '.DS_Store']
+
+// --- Small GitHub API helper ---
+
+function gh(token: string, path: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(`https://api.github.com${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'OneRoof',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {})
+    }
+  })
+}
+
+const normalizeUrl = (url: string): string =>
+  url
+    .trim()
+    .toLowerCase()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
+
+// --- Step 1: get the repo on GitHub (create it, or safely reuse it on a retry) ---
+
+async function getOrCreateRepo(
+  token: string,
+  owner: string,
+  req: PushRequest,
+  localOriginUrl: string | null
+): Promise<{ htmlUrl: string; cloneUrl: string; fullName: string }> {
+  const created = await gh(token, '/user/repos', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: req.repoName,
+      description: req.description || undefined,
+      private: req.visibility === 'private',
+      auto_init: false
+    })
+  })
+  if (created.ok) {
+    const r = await created.json()
+    return { htmlUrl: r.html_url, cloneUrl: r.clone_url, fullName: r.full_name }
+  }
+
+  // 422 = a repo with this name already exists. Reuse it only if that's safe (idempotency).
+  if (created.status === 422) {
+    const existing = await gh(token, `/repos/${owner}/${req.repoName}`)
+    if (existing.ok) {
+      const r = await existing.json()
+      const linkedToThisFolder =
+        localOriginUrl !== null && normalizeUrl(localOriginUrl) === normalizeUrl(r.clone_url)
+      // GitHub answers 409 for "this repository is empty"
+      const isEmpty =
+        (await gh(token, `/repos/${owner}/${req.repoName}/commits?per_page=1`)).status === 409
+      if (linkedToThisFolder || isEmpty) {
+        return { htmlUrl: r.html_url, cloneUrl: r.clone_url, fullName: r.full_name }
+      }
+      throw new Error(
+        `You already have a repo called "${req.repoName}" with code in it. Pick a different name.`
+      )
+    }
+  }
+
+  const body = await created.json().catch(() => ({}))
+  throw new Error(body.message ? `GitHub: ${body.message}` : `GitHub refused (${created.status})`)
+}
+
+// --- Step 2 helper: make sure secrets and node_modules never get pushed ---
+
+function ensureGitignore(dir: string): void {
+  const file = join(dir, '.gitignore')
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  const lines = new Set(existing.split(/\r?\n/).map((l) => l.trim().replace(/\/$/, '')))
+  const missing = MUST_IGNORE.filter((entry) => !lines.has(entry.replace(/\/$/, '')))
+  if (missing.length === 0) return
+  const prefix = existing && !existing.endsWith('\n') ? '\n' : ''
+  const header = existing ? '\n# Added by OneRoof\n' : '# Added by OneRoof\n'
+  fs.writeFileSync(file, existing + prefix + header + missing.join('\n') + '\n')
+}
+
+// --- The whole push, step by step ---
+
+async function pushToGithub(req: PushRequest, report: Report): Promise<PushResult> {
+  const dir = resolve(req.folderPath)
+  const token = getToken()
+  if (!token) throw new Error('Please sign in to GitHub first')
+  if (!REPO_NAME.test(req.repoName)) {
+    throw new Error('Repo names can only use letters, numbers, dots, dashes and underscores')
+  }
+
+  report('Checking your GitHub account…')
+  const userRes = await gh(token, '/user')
+  if (!userRes.ok) throw new Error('Your GitHub sign-in has expired. Please sign in again.')
+  const user = await userRes.json()
+  const owner: string = user.login
+
+  // Look at the folder first, so we never create a GitHub repo we can't use
+  const isRepo = fs.existsSync(join(dir, '.git'))
+  let originUrl: string | null = null
+  if (isRepo) {
+    const remotes = await git.listRemotes({ fs, dir })
+    originUrl = remotes.find((r) => r.remote === 'origin')?.url ?? null
+    const expected = `https://github.com/${owner}/${req.repoName}`
+    if (originUrl && normalizeUrl(originUrl) !== normalizeUrl(expected)) {
+      throw new Error(`This folder is already connected to another repo: ${originUrl}`)
+    }
+  }
+
+  report('Creating the repo on GitHub…')
+  const repo = await getOrCreateRepo(token, owner, req, originUrl)
+
+  report('Preparing your folder…')
+  if (!isRepo) await git.init({ fs, dir, defaultBranch: 'main' })
+  ensureGitignore(dir)
+
+  report('Collecting your files…')
+  const matrix = await git.statusMatrix({ fs, dir })
+  const toAdd: string[] = []
+  const toRemove: string[] = []
+  for (const [filepath, head, workdir, stage] of matrix) {
+    if (head === 1 && workdir === 1 && stage === 1) continue // unchanged
+    if (workdir === 0) toRemove.push(filepath)
+    else toAdd.push(filepath)
+  }
+  if (toAdd.length) await git.add({ fs, dir, filepath: toAdd, parallel: true })
+  for (const filepath of toRemove) await git.remove({ fs, dir, filepath })
+  const filesChanged = toAdd.length + toRemove.length
+
+  const hasCommits = await git
+    .resolveRef({ fs, dir, ref: 'HEAD' })
+    .then(() => true)
+    .catch(() => false)
+
+  if (filesChanged > 0) {
+    report(`Saving ${filesChanged} file${filesChanged === 1 ? '' : 's'}…`)
+    await git.commit({
+      fs,
+      dir,
+      message: hasCommits ? 'Update from OneRoof' : 'Initial commit from OneRoof',
+      author: {
+        name: user.name || owner,
+        email: `${user.id}+${owner}@users.noreply.github.com`
+      }
+    })
+  } else if (!hasCommits) {
+    throw new Error('This folder is empty, so there is nothing to push yet')
+  }
+
+  if (!originUrl) await git.addRemote({ fs, dir, remote: 'origin', url: repo.cloneUrl })
+
+  const branch = (await git.currentBranch({ fs, dir })) || 'main'
+  report('Uploading to GitHub…')
+  let lastPercent = -1
+  const result = await git.push({
+    fs,
+    http,
+    dir,
+    remote: 'origin',
+    ref: branch,
+    onAuth: () => ({ username: 'x-access-token', password: token }),
+    onProgress: ({ phase, loaded, total }) => {
+      if (!total) return
+      const percent = Math.floor((loaded / total) * 100)
+      if (percent !== lastPercent) {
+        lastPercent = percent
+        report(`${phase} ${percent}%`)
+      }
+    }
+  })
+  if (!result.ok) throw new Error(result.error || 'GitHub rejected the upload')
+
+  return { repoUrl: repo.htmlUrl, fullName: repo.fullName, filesChanged }
+}
+
+// --- IPC ---
+
+const inProgress = new Set<string>() // simple lock: one push per folder at a time
+
+export function registerPushIpc(): void {
+  ipcMain.handle('github:push', async (event, req: PushRequest) => {
+    const dir = resolve(req.folderPath)
+    if (!pickedFolders.has(dir)) {
+      throw new Error('Please choose this folder again in the Code block')
+    }
+    if (inProgress.has(dir)) throw new Error('This folder is already being pushed')
+
+    inProgress.add(dir)
+    const report: Report = (message) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('github:push-progress', { nodeId: req.nodeId, message })
+      }
+    }
+    try {
+      return await pushToGithub(req, report)
+    } finally {
+      inProgress.delete(dir)
+    }
+  })
+}

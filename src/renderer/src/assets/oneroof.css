@@ -1,0 +1,27 @@
+html, body, #root { margin: 0; height: 100%; }
+body { font-family: system-ui, sans-serif; }
+
+.node {
+  background: #1e1e24; color: #eee;
+  border: 1px solid #3a3a44; border-radius: 10px;
+  padding: 12px; min-width: 200px;
+}
+.node-title { font-weight: 600; margin-bottom: 8px; }
+.node input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+
+.node-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.user-chip { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; opacity: 0.85; }
+.user-chip img { width: 18px; height: 18px; border-radius: 50%; }
+.device-code { font-family: monospace; font-size: 22px; letter-spacing: 2px; margin: 6px 0; }
+.node-error { color: #ff7b7b; font-size: 12px; margin-top: 6px; max-width: 220px; }
+.visibility { display: flex; gap: 12px; margin-bottom: 6px; }
+.visibility input { width: auto; margin: 0 4px 0 0; }
+.visibility label { display: flex; align-items: center; }
+.link-button { background: none; border: none; color: #8ab4ff; padding: 0; cursor: pointer; font-size: 12px; }
+
+.push-button { width: 100%; margin: 4px 0 6px; padding: 6px; background: #238636; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+.push-button:hover { background: #2ea043; }
+.push-progress { font-size: 12px; margin: 6px 0; opacity: 0.9; }
+.push-done { color: #3fb950; font-size: 12px; margin-bottom: 6px; }
+.repo-link { font-size: 12px; margin-bottom: 6px; }
+.repo-link a { color: #8ab4ff; }

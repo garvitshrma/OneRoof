@@ -1,0 +1,41 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { electronAPI } from '@electron-toolkit/preload'
+
+// Custom APIs for renderer
+const api = {
+  pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  github: {
+    getUser: () => ipcRenderer.invoke('github:get-user'),
+    startSignIn: () => ipcRenderer.invoke('github:start-sign-in'),
+    finishSignIn: () => ipcRenderer.invoke('github:finish-sign-in'),
+    cancelSignIn: () => ipcRenderer.invoke('github:cancel-sign-in'),
+    signOut: () => ipcRenderer.invoke('github:sign-out'),
+    push: (request: unknown) => ipcRenderer.invoke('github:push', request),
+    // Subscribe to live progress messages; returns a function that unsubscribes
+    onPushProgress: (callback: (update: { nodeId: string; message: string }) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        update: { nodeId: string; message: string }
+      ): void => callback(update)
+      ipcRenderer.on('github:push-progress', listener)
+      return () => ipcRenderer.removeListener('github:push-progress', listener)
+    }
+  }
+}
+
+// Use `contextBridge` APIs to expose Electron APIs to
+// renderer only if context isolation is enabled, otherwise
+// just add to the DOM global.
+if (process.contextIsolated) {
+  try {
+    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('oneroof', api)
+  } catch (error) {
+    console.error(error)
+  }
+} else {
+  // @ts-ignore (define in dts)
+  window.electron = electronAPI
+  // @ts-ignore (define in dts)
+  window.oneroof = api
+}
