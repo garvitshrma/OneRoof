@@ -4,14 +4,7 @@ import { join, resolve } from 'path'
 import git from 'isomorphic-git'
 import http from 'isomorphic-git/http/node'
 import { getToken } from './github'
-
-// --- Least privilege: only push folders the user actually picked in the dialog ---
-
-const pickedFolders = new Set<string>()
-
-export function rememberPickedFolder(folderPath: string): void {
-  pickedFolders.add(resolve(folderPath))
-}
+import { isPickedFolder } from './folders'
 
 // --- Types shared with the renderer ---
 
@@ -218,7 +211,7 @@ const inProgress = new Set<string>() // simple lock: one push per folder at a ti
 export function registerPushIpc(): void {
   ipcMain.handle('github:push', async (event, req: PushRequest) => {
     const dir = resolve(req.folderPath)
-    if (!pickedFolders.has(dir)) {
+    if (!isPickedFolder(dir)) {
       throw new Error('Please choose this folder again in the Code block')
     }
     if (inProgress.has(dir)) throw new Error('This folder is already being pushed')

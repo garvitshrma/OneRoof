@@ -2,7 +2,9 @@ import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { join, basename } from 'path'
 import { existsSync } from 'fs'
 import { registerGithubIpc } from './github'
-import { registerPushIpc, rememberPickedFolder } from './git-push'
+import { registerPushIpc } from './git-push'
+import { registerFolderIpc, rememberPickedFolder } from './folders'
+import { registerCanvasIpc } from './canvas-store'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
@@ -54,6 +56,8 @@ app.whenReady().then(() => {
 
   registerGithubIpc()
   registerPushIpc()
+  registerFolderIpc()
+  registerCanvasIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

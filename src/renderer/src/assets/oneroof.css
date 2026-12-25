@@ -196,6 +196,10 @@ body {
 .status--busy {
   --dot: var(--busy);
 }
+.status--error {
+  --dot: var(--error);
+  color: var(--error);
+}
 .status--busy::before {
   animation: pulse 1s ease-in-out infinite;
 }

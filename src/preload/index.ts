@@ -4,6 +4,12 @@ import { electronAPI } from '@electron-toolkit/preload'
 // Custom APIs for renderer
 const api = {
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  folderInfo: (folderPath: string) => ipcRenderer.invoke('folder:info', folderPath),
+  canvas: {
+    load: () => ipcRenderer.invoke('canvas:load'),
+    save: (canvas: unknown) => ipcRenderer.invoke('canvas:save', canvas),
+    saveNow: (canvas: unknown) => ipcRenderer.send('canvas:save-now', canvas)
+  },
   github: {
     getUser: () => ipcRenderer.invoke('github:get-user'),
     startSignIn: () => ipcRenderer.invoke('github:start-sign-in'),
