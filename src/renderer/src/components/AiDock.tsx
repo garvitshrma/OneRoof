@@ -33,7 +33,7 @@ export default function AiDock({
 }: {
   nodes: Node[]
   edges: Edge[]
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const { items, thinking, mode, open } = useAi()
   const [settings, setSettings] = useState<Settings | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -74,13 +74,7 @@ export default function AiDock({
     void send(text, nodes, edges)
   }
 
-  if (!open) {
-    return (
-      <button className="ai-open" onClick={() => setOpen(true)} title="Ask AI (Ctrl+K)">
-        <span aria-hidden="true">✦</span> Ask AI
-      </button>
-    )
-  }
+  if (!open) return null
 
   return (
     <aside className="ai-dock" aria-label="AI assistant">

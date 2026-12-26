@@ -7,6 +7,24 @@ export type Step = {
 }
 
 const LIMIT = 100
+
+// Tiny subscription so React can show undo/redo state and the activity list
+let version = 0
+const listeners = new Set<() => void>()
+function changed(): void {
+  version++
+  listeners.forEach((l) => l())
+}
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+export const historyVersion = (): number => version
+export const recentSteps = (n = 30): string[] =>
+  undoStack
+    .slice(-n)
+    .map((s) => s.label)
+    .reverse()
 const undoStack: Step[] = []
 const redoStack: Step[] = []
 
@@ -29,6 +47,7 @@ export function record(step: Step): void {
   undoStack.push(step)
   if (undoStack.length > LIMIT) undoStack.shift()
   redoStack.length = 0 // a new change makes the old "future" invalid
+  changed()
 }
 
 // Run several commands as ONE undo step (e.g. deleting a block and its lines)
@@ -50,6 +69,7 @@ export function undo(): string | null {
   if (!step) return null
   step.undo()
   redoStack.push(step)
+  changed()
   return step.label
 }
 
@@ -65,6 +85,7 @@ export async function redo(): Promise<string | null> {
     collecting = null
   }
   undoStack.push({ ...combine(step.label, fresh), redo: step.redo })
+  changed()
   return step.label
 }
 

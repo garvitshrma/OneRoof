@@ -56,5 +56,15 @@ export function describeCommands(): Array<{
 
 export { bindCanvas } from './core'
 export { listenForProgress, cleanError } from './world'
-export { undo, redo, grouped, record, canUndo, canRedo } from './history'
+export {
+  undo,
+  redo,
+  grouped,
+  record,
+  canUndo,
+  canRedo,
+  subscribe,
+  historyVersion,
+  recentSteps
+} from './history'
 export { BLOCK_TYPES, BLOCK_LABEL, type BlockType } from './canvas'

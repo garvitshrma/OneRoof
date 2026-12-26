@@ -9,6 +9,14 @@ const ICON: Record<BlockType, () => React.JSX.Element> = {
   secrets: () => <KeyIcon />
 }
 
+// Slots for blocks we haven't built yet, shown so people know what's coming
+const UPCOMING = [
+  { name: 'Supabase', blurb: 'Database and auth' },
+  { name: 'Render', blurb: 'Backends and workers' },
+  { name: 'Domain', blurb: 'Your own web address' },
+  { name: 'Google sign-in', blurb: 'Login with Google' }
+]
+
 const BLURB: Record<BlockType, string> = {
   code: 'A project folder on this computer',
   github: 'Push the code to a GitHub repo',
@@ -45,7 +53,7 @@ export default function AddBlockMenu({ x, y, onPick, onClose }: Props): React.JS
 
   // Keep the menu inside the window
   const left = Math.min(x, window.innerWidth - 268)
-  const top = Math.min(y, window.innerHeight - 250)
+  const top = Math.max(8, Math.min(y, window.innerHeight - 470))
 
   return (
     <div ref={ref} className="add-menu" style={{ left, top }} role="menu" aria-label="Add a block">
@@ -62,6 +70,16 @@ export default function AddBlockMenu({ x, y, onPick, onClose }: Props): React.JS
             <span>{BLURB[type]}</span>
           </span>
         </button>
+      ))}
+      <div className="add-menu-sep">Coming soon</div>
+      {UPCOMING.map((u) => (
+        <div key={u.name} className="add-menu-item is-soon" aria-disabled="true">
+          <span className="add-menu-icon" />
+          <span className="add-menu-text">
+            <strong>{u.name}</strong>
+            <span>{u.blurb}</span>
+          </span>
+        </div>
       ))}
     </div>
   )

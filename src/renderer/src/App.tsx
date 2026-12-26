@@ -23,6 +23,12 @@ import SecretsNode from './nodes/SecretsNode'
 import * as cmd from './commands'
 import AddBlockMenu from './components/AddBlockMenu'
 import AiDock from './components/AiDock'
+import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
+import ActivityPanel from './components/panels/ActivityPanel'
+import ProjectsPanel from './components/panels/ProjectsPanel'
+import TemplatesPanel from './components/panels/TemplatesPanel'
+import ConnectionsPanel from './components/panels/ConnectionsPanel'
+import SettingsPanel from './components/panels/SettingsPanel'
 import GhostNode from './nodes/GhostNode'
 import { useAi } from './stores/ai'
 import { ghostsFor } from './ai/agent'
@@ -264,10 +270,15 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   }, [say])
 
   // Autosave, debounced: wait until changes pause for 500ms, then save once
+  const [saveState, setSaveState] = useState<SaveState>('saved')
   useEffect(() => {
     latest.current = serialize(nodes, edges, viewport.current)
     const timer = setTimeout(() => {
-      if (latest.current) window.oneroof.canvas.save(latest.current)
+      if (!latest.current) return
+      setSaveState('saving')
+      Promise.resolve(window.oneroof.canvas.save(latest.current))
+        .then(() => setSaveState('saved'))
+        .catch(() => setSaveState('error'))
     }, 500)
     return () => clearTimeout(timer)
   }, [nodes, edges])
@@ -292,61 +303,80 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
 
   // The AI's plan, drawn as see-through ghosts. Shown only, never saved.
   const aiItems = useAi((s) => s.items)
-  const dockOpen = useAi((s) => s.open)
   const ghosts = useMemo(() => ghostsFor(aiItems, nodes), [aiItems, nodes])
   const shownNodes = useMemo(() => [...nodes, ...ghosts.nodes], [nodes, ghosts.nodes])
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
+  const [panel, setPanel] = useState<PanelId | null>(null)
+  const viewMiddle = useCallback(() => {
+    const m = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+    return { x: m.x - 500, y: m.y - 200 }
+  }, [screenToFlowPosition])
+
   return (
-    <div className={`app${dockOpen ? ' has-dock' : ''}`}>
-      <ReactFlow
-        nodes={shownNodes}
-        edges={shownEdges}
-        nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onPaneContextMenu={onPaneContextMenu}
-        onBeforeDelete={onBeforeDelete}
-        onNodeDragStart={onNodeDragStart}
-        onNodeDragStop={onNodeDragStop}
-        onMoveEnd={onMoveEnd}
-        forceColorMode="dark"
-        deleteKeyCode={['Backspace', 'Delete']}
-        defaultViewport={initialViewport}
-        fitView={!initialViewport}
-        fitViewOptions={{ padding: 0.4, maxZoom: 1 }}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.4} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
-      </ReactFlow>
+    <div className="app">
+      <Rail active={panel} onPick={setPanel} />
+      <TopBar
+        saveState={saveState}
+        menuOpen={!!menu}
+        onAddClick={(r) => setMenu(menu ? null : { x: r.left, y: r.bottom + 8 })}
+        onToast={say}
+      />
 
-      <button
-        className="add-block-btn"
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect()
-          setMenu(menu ? null : { x: r.left, y: r.bottom + 8 })
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-        aria-haspopup="menu"
-        aria-expanded={!!menu}
-      >
-        <span aria-hidden="true">+</span> Add block
-      </button>
+      <main className="canvas-area">
+        <ReactFlow
+          nodes={shownNodes}
+          edges={shownEdges}
+          nodeTypes={nodeTypes}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onPaneContextMenu={onPaneContextMenu}
+          onBeforeDelete={onBeforeDelete}
+          onNodeDragStart={onNodeDragStart}
+          onNodeDragStop={onNodeDragStop}
+          onMoveEnd={onMoveEnd}
+          forceColorMode="dark"
+          deleteKeyCode={['Backspace', 'Delete']}
+          defaultViewport={initialViewport}
+          fitView={!initialViewport}
+          fitViewOptions={{ padding: 0.4, maxZoom: 1 }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1.4} />
+          <Controls showInteractive={false} />
+          <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
+        </ReactFlow>
 
-      {nodes.length === 0 && (
-        <p className="empty-hint">Right-click anywhere, or press + Add block to start</p>
-      )}
+        {panel === 'projects' && (
+          <ProjectsPanel onClose={() => setPanel(null)} blockCount={nodes.length} />
+        )}
+        {panel === 'activity' && <ActivityPanel onClose={() => setPanel(null)} />}
+        {panel === 'templates' && (
+          <TemplatesPanel
+            onClose={() => setPanel(null)}
+            origin={viewMiddle}
+            onDone={(text) => say(text)}
+          />
+        )}
+        {panel === 'connections' && <ConnectionsPanel onClose={() => setPanel(null)} />}
+        {panel === 'settings' && <SettingsPanel onClose={() => setPanel(null)} />}
 
+        {nodes.length === 0 && (
+          <p className="empty-hint">
+            Right-click anywhere, press Add block, or pick a template to start
+          </p>
+        )}
+        {toast && (
+          <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
+            {toast.text}
+          </div>
+        )}
+      </main>
+
+      <StatusBar nodes={nodes} edges={edges} />
       <AiDock nodes={nodes} edges={edges} />
 
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
-      {toast && (
-        <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
-          {toast.text}
-        </div>
-      )}
     </div>
   )
 }
