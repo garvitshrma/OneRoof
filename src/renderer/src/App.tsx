@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -22,8 +22,18 @@ import VercelNode from './nodes/VercelNode'
 import SecretsNode from './nodes/SecretsNode'
 import * as cmd from './commands'
 import AddBlockMenu from './components/AddBlockMenu'
+import AiDock from './components/AiDock'
+import GhostNode from './nodes/GhostNode'
+import { useAi } from './stores/ai'
+import { ghostsFor } from './ai/agent'
 
-const nodeTypes = { code: CodeNode, github: GithubNode, vercel: VercelNode, secrets: SecretsNode }
+const nodeTypes = {
+  code: CodeNode,
+  github: GithubNode,
+  vercel: VercelNode,
+  secrets: SecretsNode,
+  ghost: GhostNode
+}
 
 const initialNodes: Node[] = [
   { id: 'code-1', type: 'code', position: { x: 80, y: 200 }, data: {} },
@@ -280,11 +290,18 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     return () => window.removeEventListener('beforeunload', flush)
   }, [])
 
+  // The AI's plan, drawn as see-through ghosts. Shown only, never saved.
+  const aiItems = useAi((s) => s.items)
+  const dockOpen = useAi((s) => s.open)
+  const ghosts = useMemo(() => ghostsFor(aiItems, nodes), [aiItems, nodes])
+  const shownNodes = useMemo(() => [...nodes, ...ghosts.nodes], [nodes, ghosts.nodes])
+  const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
+
   return (
-    <div className="app">
+    <div className={`app${dockOpen ? ' has-dock' : ''}`}>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={shownNodes}
+        edges={shownEdges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
@@ -321,6 +338,8 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
       {nodes.length === 0 && (
         <p className="empty-hint">Right-click anywhere, or press + Add block to start</p>
       )}
+
+      <AiDock nodes={nodes} edges={edges} />
 
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
       {toast && (

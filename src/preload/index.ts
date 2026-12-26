@@ -20,6 +20,14 @@ const api = {
     remove: (folder: string | null, key: string, where: unknown) =>
       ipcRenderer.invoke('secrets:remove', folder, key, where)
   },
+  ai: {
+    getSettings: () => ipcRenderer.invoke('ai:get-settings'),
+    saveSettings: (settings: unknown) => ipcRenderer.invoke('ai:save-settings', settings),
+    setKey: (key: string) => ipcRenderer.invoke('ai:set-key', key),
+    clearKey: () => ipcRenderer.invoke('ai:clear-key'),
+    listModels: () => ipcRenderer.invoke('ai:list-models'),
+    plan: (request: unknown) => ipcRenderer.invoke('ai:plan', request)
+  },
   vercel: {
     getUser: () => ipcRenderer.invoke('vercel:get-user'),
     startSignIn: () => ipcRenderer.invoke('vercel:start-sign-in'),

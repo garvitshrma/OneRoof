@@ -1,0 +1,303 @@
+import { app, ipcMain, safeStorage } from 'electron'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { writeJsonAtomic } from './storage'
+
+// The AI "brain", behind one small interface (the adapter pattern). Today it
+// speaks the OpenAI chat format, which Groq, OpenAI, OpenRouter and many others
+// share. Later adapters (Sign in with ChatGPT, Anthropic) plug in here.
+//
+// The API key lives ONLY in this process, encrypted with safeStorage. The
+// renderer can ask "is there a key?" but can never read it.
+
+export const PROVIDERS = {
+  groq: { label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1' },
+  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
+  openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
+  custom: { label: 'Other (OpenAI-compatible)', baseUrl: '' }
+} as const
+type ProviderId = keyof typeof PROVIDERS
+
+type Settings = { provider: ProviderId; baseUrl: string; model: string }
+const DEFAULTS: Settings = { provider: 'groq', baseUrl: PROVIDERS.groq.baseUrl, model: '' }
+
+const settingsFile = (): string => join(app.getPath('userData'), 'ai-settings.json')
+const keyFile = (provider: ProviderId): string =>
+  join(app.getPath('userData'), `ai-key-${provider}.bin`)
+
+function loadSettings(): Settings {
+  try {
+    const s = JSON.parse(readFileSync(settingsFile(), 'utf8')) as Partial<Settings>
+    const provider = s.provider && s.provider in PROVIDERS ? s.provider : 'groq'
+    return { ...DEFAULTS, ...s, provider }
+  } catch {
+    return DEFAULTS
+  }
+}
+
+function readKey(provider: ProviderId): string | null {
+  const file = keyFile(provider)
+  if (!existsSync(file)) return null
+  try {
+    return safeStorage.decryptString(readFileSync(file))
+  } catch {
+    return null
+  }
+}
+
+async function callApi(
+  s: Settings,
+  key: string,
+  path: string,
+  body?: unknown,
+  timeoutMs = 90_000
+): Promise<unknown> {
+  if (!s.baseUrl) throw new Error('Add the API address in the AI settings')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${s.baseUrl.replace(/\/+$/, '')}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://oneroof.app', // OpenRouter likes to know the app
+        'X-Title': 'oneroof'
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal
+    })
+    const text = await res.text()
+    let json: unknown = null
+    try {
+      json = JSON.parse(text)
+    } catch {
+      // not JSON
+    }
+    if (!res.ok) {
+      if (res.status === 401) throw new Error('Your API key was rejected. Check it in AI settings.')
+      if (res.status === 429) {
+        const detail = (json as { error?: { message?: string } } | null)?.error?.message ?? ''
+        const wait = Number(res.headers.get('retry-after')) || parseWait(detail)
+        throw new RateLimitError(detail, wait)
+      }
+      const msg = (json as { error?: { message?: string } } | null)?.error?.message
+      throw new Error(msg ?? `The AI service answered ${res.status}`)
+    }
+    return json
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      throw new Error('The AI took too long to answer', { cause: err })
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+class RateLimitError extends Error {
+  constructor(
+    detail: string,
+    public waitSeconds: number
+  ) {
+    // Keep the provider's own explanation: it says WHICH limit and for how long
+    super(
+      detail
+        ? `Rate limit: ${detail.replace(/\s*Need more tokens\?.*$/s, '')}`
+        : 'Rate limit reached. Wait a minute and try again.'
+    )
+  }
+}
+
+// "Please try again in 12.5s" / "in 1m3s" -> seconds
+function parseWait(text: string): number {
+  const m = /try again in\s+(?:(\d+)m)?\s*([\d.]+)s/i.exec(text)
+  return m ? Number(m[1] ?? 0) * 60 + Number(m[2]) : 0
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+// Waits and retries once if the provider asks for a short pause
+async function callWithRetry(
+  s: Settings,
+  key: string,
+  path: string,
+  body: unknown
+): Promise<unknown> {
+  try {
+    return await callApi(s, key, path, body)
+  } catch (err) {
+    if (err instanceof RateLimitError && err.waitSeconds > 0 && err.waitSeconds <= 30) {
+      await sleep(err.waitSeconds * 1000 + 300)
+      return callApi(s, key, path, body)
+    }
+    throw err
+  }
+}
+
+async function listModels(s: Settings, key: string): Promise<string[]> {
+  const res = (await callApi(s, key, '/models', undefined, 20_000)) as {
+    data?: Array<{ id: string }>
+  }
+  return (res.data ?? []).map((m) => m.id).sort()
+}
+
+// ───────────── Planning ─────────────
+
+type Tool = { name: string; description: string; inputSchema: Record<string, unknown> }
+type ChatMessage = { role: 'user' | 'assistant'; content: string }
+type PlanRequest = {
+  system: string
+  messages: ChatMessage[]
+  tools: Tool[]
+  takenIds: string[]
+}
+type PlannedStep = { name: string; input: Record<string, unknown> }
+
+// Drop JSON Schema noise the model doesn't need: fewer tokens per request
+function slim(schema: unknown): Record<string, unknown> {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk)
+    if (!v || typeof v !== 'object') return v
+    const out: Record<string, unknown> = {}
+    for (const [k, val] of Object.entries(v)) {
+      if (k === '$schema' || k === 'additionalProperties' || k === 'description') continue
+      out[k] = walk(val)
+    }
+    return out
+  }
+  return walk(schema) as Record<string, unknown>
+}
+
+// OpenAI tool names can't contain dots: canvas.addBlock <-> canvas__addBlock
+const toWire = (name: string): string => name.replace(/\./g, '__')
+const fromWire = (name: string): string => name.replace(/__/g, '.')
+
+type WireMessage = Record<string, unknown>
+type Completion = {
+  choices?: Array<{
+    message?: {
+      content?: string | null
+      tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
+    }
+  }>
+}
+
+// The model plans by "calling" our commands. Nothing runs here: each call is
+// answered with "planned", so models that call one tool at a time keep going
+// until the whole plan is written. The renderer shows it and runs it later.
+async function plan(req: PlanRequest): Promise<{ text: string; steps: PlannedStep[] }> {
+  const s = loadSettings()
+  const key = readKey(s.provider)
+  if (!key) throw new Error('Add your API key in AI settings first')
+  if (!s.model) throw new Error('Choose a model in AI settings first')
+
+  const tools = req.tools.map((t) => {
+    const parameters = slim(t.inputSchema)
+    return {
+      type: 'function',
+      function: { name: toWire(t.name), description: t.description, parameters }
+    }
+  })
+
+  const taken = new Set(req.takenIds)
+  const freshId = (type: string): string => {
+    let n = 1
+    while (taken.has(`${type}-${n}`)) n++
+    taken.add(`${type}-${n}`)
+    return `${type}-${n}`
+  }
+
+  const messages: WireMessage[] = [{ role: 'system', content: req.system }, ...req.messages]
+  const steps: PlannedStep[] = []
+  let text = ''
+
+  for (let round = 0; round < 4; round++) {
+    const res = (await callWithRetry(s, key, '/chat/completions', {
+      model: s.model,
+      messages,
+      tools,
+      tool_choice: 'auto',
+      temperature: 0.2,
+      max_tokens: 1200
+    })) as Completion
+    const msg = res.choices?.[0]?.message
+    if (!msg) throw new Error('The AI sent an empty answer')
+    const calls = msg.tool_calls ?? []
+    if (calls.length === 0) {
+      text = msg.content ?? ''
+      break
+    }
+    messages.push({ role: 'assistant', content: msg.content ?? '', tool_calls: calls })
+    for (const call of calls) {
+      let input: Record<string, unknown>
+      let result: Record<string, unknown>
+      try {
+        input = JSON.parse(call.function.arguments || '{}')
+        const name = fromWire(call.function.name)
+        if (name === 'canvas.addBlock') {
+          const type = String(input.type ?? 'block')
+          if (typeof input.id !== 'string' || taken.has(input.id)) input.id = freshId(type)
+          else taken.add(input.id)
+          result = { planned: true, blockId: input.id }
+        } else {
+          result = { planned: true }
+        }
+        steps.push({ name, input })
+      } catch {
+        result = { error: 'Arguments were not valid JSON. Try again.' }
+      }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) })
+    }
+  }
+  return { text: text.trim(), steps }
+}
+
+// ───────────── IPC ─────────────
+
+export function registerAiIpc(): void {
+  ipcMain.handle('ai:get-settings', () => {
+    const s = loadSettings()
+    return {
+      ...s,
+      hasKey: !!readKey(s.provider),
+      providers: Object.entries(PROVIDERS).map(([id, p]) => ({ id, ...p }))
+    }
+  })
+
+  ipcMain.handle('ai:save-settings', (_e, next: Partial<Settings>) => {
+    const s = loadSettings()
+    const provider = next.provider && next.provider in PROVIDERS ? next.provider : s.provider
+    const baseUrl =
+      provider !== 'custom' ? PROVIDERS[provider].baseUrl : String(next.baseUrl ?? s.baseUrl)
+    const model = provider !== s.provider && next.model === undefined ? '' : (next.model ?? s.model)
+    writeJsonAtomic(settingsFile(), { provider, baseUrl, model: String(model).slice(0, 200) })
+  })
+
+  // Checks the key against the provider before saving it
+  ipcMain.handle('ai:set-key', async (_e, key: string) => {
+    const s = loadSettings()
+    const clean = String(key).trim()
+    if (!clean) throw new Error('Paste your API key first')
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('This computer cannot store the key securely')
+    }
+    const models = await listModels(s, clean)
+    writeFileSync(keyFile(s.provider), safeStorage.encryptString(clean))
+    return models
+  })
+
+  ipcMain.handle('ai:clear-key', () => {
+    const file = keyFile(loadSettings().provider)
+    if (existsSync(file)) unlinkSync(file)
+  })
+
+  ipcMain.handle('ai:list-models', async () => {
+    const s = loadSettings()
+    const key = readKey(s.provider)
+    if (!key) return []
+    return listModels(s, key)
+  })
+
+  ipcMain.handle('ai:plan', (_e, req: PlanRequest) => plan(req))
+}

@@ -58,3 +58,10 @@ export function KeyIcon({ size = 15 }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+const BLOCK_ICONS = { code: FolderIcon, github: RepoIcon, vercel: DeployIcon, secrets: KeyIcon }
+
+export function BlockIcon({ type, size = 15 }: { type: string; size?: number }): React.JSX.Element {
+  const Icon = BLOCK_ICONS[type as keyof typeof BLOCK_ICONS] ?? FolderIcon
+  return <Icon size={size} />
+}

@@ -7,6 +7,7 @@ import { registerFolderIpc, rememberPickedFolder } from './folders'
 import { registerCanvasIpc } from './canvas-store'
 import { registerVercelIpc } from './vercel'
 import { registerSecretsIpc } from './secrets'
+import { registerAiIpc } from './ai'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
@@ -62,6 +63,7 @@ app.whenReady().then(() => {
   registerCanvasIpc()
   registerVercelIpc()
   registerSecretsIpc()
+  registerAiIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

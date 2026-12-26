@@ -35,6 +35,13 @@ type SavedCanvas = {
   viewport?: { x: number; y: number; zoom: number }
 }
 
+type AiSettings = {
+  provider: string
+  baseUrl: string
+  model: string
+  hasKey: boolean
+  providers: Array<{ id: string; label: string; baseUrl: string }>
+}
 type SecretsReport = {
   files: string[]
   keys: Array<{
@@ -61,6 +68,26 @@ declare global {
         load: () => Promise<SavedCanvas | null>
         save: (canvas: SavedCanvas) => Promise<void>
         saveNow: (canvas: SavedCanvas) => void
+      }
+      ai: {
+        getSettings: () => Promise<AiSettings>
+        saveSettings: (settings: {
+          provider?: string
+          baseUrl?: string
+          model?: string
+        }) => Promise<void>
+        setKey: (key: string) => Promise<string[]>
+        clearKey: () => Promise<void>
+        listModels: () => Promise<string[]>
+        plan: (request: {
+          system: string
+          messages: Array<{ role: 'user' | 'assistant'; content: string }>
+          tools: Array<{ name: string; description: string; inputSchema: unknown }>
+          takenIds: string[]
+        }) => Promise<{
+          text: string
+          steps: Array<{ name: string; input: Record<string, unknown> }>
+        }>
       }
       secrets: {
         scan: (folder: string, projectId?: string) => Promise<SecretsReport>
