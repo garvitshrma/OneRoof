@@ -1,5 +1,5 @@
 appId: com.garvitshrma.oneroof
-productName: OneRoof
+productName: oneroof
 directories:
   buildResources: build
 files:
@@ -14,7 +14,7 @@ asarUnpack:
   - resources/**
   - node_modules/@vercel/vc-native-*/**
 win:
-  executableName: OneRoof
+  executableName: oneroof
 nsis:
   artifactName: OneRoof-Setup.${ext}
   shortcutName: ${productName}

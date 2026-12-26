@@ -1,4 +1,4 @@
-// Small line icons drawn for OneRoof (inherit color from the parent via currentColor)
+// Small line icons drawn for oneroof (inherit color from the parent via currentColor)
 
 type IconProps = { size?: number }
 

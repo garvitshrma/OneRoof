@@ -136,7 +136,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
   // Reconciliation: after a push, make sure THAT commit actually gets deployed.
   // Vercel normally deploys pushes by itself; if it hasn't started within ~25s,
-  // OneRoof starts the deploy for that exact commit.
+  // oneroof starts the deploy for that exact commit.
   useEffect(() => {
     reconcileRef.current = async (branch, commitSha) => {
       if (!data.projectId) return
@@ -146,7 +146,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
       } catch {
         // can't check right now: try deploying anyway
       }
-      setAutoNote("Vercel didn't start a deploy for your push, so OneRoof started it.")
+      setAutoNote("Vercel didn't start a deploy for your push, so oneroof started it.")
       await startDeploy({ branch, commitSha })
     }
   })
@@ -268,7 +268,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
         {auth.status === 'waiting' && (
           <>
-            <div className="status status--busy">Approve OneRoof in the Vercel window</div>
+            <div className="status status--busy">Approve oneroof in the Vercel window</div>
             <button
               className="nodrag btn btn--ghost"
               onClick={() => window.oneroof.vercel.cancelSignIn()}

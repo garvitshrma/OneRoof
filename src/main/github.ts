@@ -53,7 +53,7 @@ async function fetchUser(token: string): Promise<GithubUser | null> {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'OneRoof'
+      'User-Agent': 'oneroof'
     }
   })
   if (!res.ok) return null

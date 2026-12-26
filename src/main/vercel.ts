@@ -9,7 +9,7 @@ import { join } from 'path'
 
 export type VercelUser = { username: string }
 
-// OneRoof's own private CLI config, so it never touches the user's terminal login
+// oneroof's own private CLI config, so it never touches the user's terminal login
 function configDir(): string {
   const dir = join(app.getPath('userData'), 'vercel-cli')
   mkdirSync(dir, { recursive: true })
@@ -53,7 +53,7 @@ function runVercel(
     env: {
       ...process.env,
       ...cli.env,
-      CI: '1', // don't let the CLI open the system browser; OneRoof shows its own window
+      CI: '1', // don't let the CLI open the system browser; oneroof shows its own window
       NO_COLOR: '1',
       FORCE_COLOR: '0',
       VERCEL_TELEMETRY_DISABLED: '1'
@@ -175,7 +175,7 @@ export type DeployRequest = {
   nodeId: string
   projectName: string
   repoFullName: string
-  // Optional: deploy this exact commit (used when OneRoof fills in for a missed auto-deploy)
+  // Optional: deploy this exact commit (used when oneroof fills in for a missed auto-deploy)
   branch?: string
   commitSha?: string
 }

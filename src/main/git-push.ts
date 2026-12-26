@@ -40,7 +40,7 @@ function gh(token: string, path: string, init: RequestInit = {}): Promise<Respon
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'OneRoof',
+      'User-Agent': 'oneroof',
       'X-GitHub-Api-Version': '2022-11-28',
       ...(init.body ? { 'Content-Type': 'application/json' } : {})
     }
@@ -108,7 +108,7 @@ function ensureGitignore(dir: string): void {
   const missing = MUST_IGNORE.filter((entry) => !lines.has(entry.replace(/\/$/, '')))
   if (missing.length === 0) return
   const prefix = existing && !existing.endsWith('\n') ? '\n' : ''
-  const header = existing ? '\n# Added by OneRoof\n' : '# Added by OneRoof\n'
+  const header = existing ? '\n# Added by oneroof\n' : '# Added by oneroof\n'
   fs.writeFileSync(file, existing + prefix + header + missing.join('\n') + '\n')
 }
 
@@ -170,7 +170,7 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
     await git.commit({
       fs,
       dir,
-      message: hasCommits ? 'Update from OneRoof' : 'Initial commit from OneRoof',
+      message: hasCommits ? 'Update from oneroof' : 'Initial commit from oneroof',
       author: {
         name: user.name || owner,
         email: `${user.id}+${owner}@users.noreply.github.com`
