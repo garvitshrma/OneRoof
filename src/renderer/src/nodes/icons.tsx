@@ -44,3 +44,17 @@ export function DeployIcon({ size = 15 }: IconProps): React.JSX.Element {
     </svg>
   )
 }
+
+export function KeyIcon({ size = 15 }: IconProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="5.5" cy="8" r="3.25" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M8.75 8h6M12.5 8v2.5M14.75 8v1.75"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}

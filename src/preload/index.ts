@@ -10,6 +10,16 @@ const api = {
     save: (canvas: unknown) => ipcRenderer.invoke('canvas:save', canvas),
     saveNow: (canvas: unknown) => ipcRenderer.send('canvas:save-now', canvas)
   },
+  secrets: {
+    scan: (folder: string, projectId?: string) =>
+      ipcRenderer.invoke('secrets:scan', folder, projectId),
+    sync: (folder: string, projectId: string, keys?: string[]) =>
+      ipcRenderer.invoke('secrets:sync', folder, projectId, keys),
+    set: (folder: string, key: string, value: string) =>
+      ipcRenderer.invoke('secrets:set', folder, key, value),
+    remove: (folder: string | null, key: string, where: unknown) =>
+      ipcRenderer.invoke('secrets:remove', folder, key, where)
+  },
   vercel: {
     getUser: () => ipcRenderer.invoke('vercel:get-user'),
     startSignIn: () => ipcRenderer.invoke('vercel:start-sign-in'),

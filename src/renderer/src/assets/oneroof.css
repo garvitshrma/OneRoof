@@ -15,7 +15,8 @@
 
   --code: #e0a458; /* amber, a folder on a desk */
   --github: #a393eb; /* soft violet */
-  --vercel: #5cc8d6; /* cool cyan, the sky your site goes live in */
+  --vercel: #5cc8d6;
+  --secrets: #e98aa8; /* rose, for keys */ /* cool cyan, the sky your site goes live in */
   --ok: #4cc38a;
   --error: #f08080;
   --busy: #7eb0ff;
@@ -101,6 +102,10 @@ body {
 }
 .node--vercel {
   --accent: var(--vercel);
+}
+.node--secrets {
+  --accent: var(--secrets);
+  width: 272px;
 }
 
 .react-flow__node.selected .node {
@@ -429,3 +434,47 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ───────────── Secrets block ───────────── */
+.header-action { margin-left: auto; font-family: var(--font); font-weight: 500; }
+.secret-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.secret { padding: 7px 8px; border-radius: 8px; background: var(--surface-sunken); border: 1px solid var(--line); }
+.secret-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.secret-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-muted); }
+.secret--synced .secret-dot,
+.secret--on-vercel .secret-dot { background: var(--ok); }
+.secret--missing .secret-dot,
+.secret--changed .secret-dot { background: #e0a458; }
+.secret-key { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-key.muted { color: var(--text-muted); }
+.secret-badge { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; color: #e0a458; border: 1px solid color-mix(in srgb, #e0a458 45%, transparent); }
+.secret-remove { margin-left: auto; background: none; border: none; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.secret-remove:hover { color: var(--error); }
+.secret-meta { font-size: 11px; color: var(--text-muted); margin: 3px 0 0 14px; }
+.secret-warning { font-size: 11.5px; color: var(--error); margin: 5px 0 0 14px; line-height: 1.4; }
+.secret-extra { display: grid; gap: 5px; }
+.secret-add { display: grid; gap: 6px; }
+.secret-add-actions { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.secret-add-actions .btn--ghost { width: auto; }
+.btn-link.inline { display: inline; margin-left: 6px; font-size: 12.5px; color: var(--ok); text-decoration: underline; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.secret-target { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.secret-target strong { color: var(--text); font-weight: 600; }
+
+/* ───────────── Toast (undo / errors) ───────────── */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  z-index: 10;
+  pointer-events: none;
+}
+.toast--error { border-color: color-mix(in srgb, var(--error) 55%, transparent); color: var(--error); }

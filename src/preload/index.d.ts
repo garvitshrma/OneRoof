@@ -35,6 +35,20 @@ type SavedCanvas = {
   viewport?: { x: number; y: number; zoom: number }
 }
 
+type SecretsReport = {
+  files: string[]
+  keys: Array<{
+    key: string
+    isPublic: boolean
+    warning?: string
+    status: 'synced' | 'missing' | 'changed' | 'on-vercel' | 'local'
+    file: string
+    readableOnVercel?: boolean
+  }>
+  vercelOnly: string[]
+  vercelError?: string
+}
+
 declare global {
   interface Window {
     electron: ElectronAPI
@@ -47,6 +61,16 @@ declare global {
         load: () => Promise<SavedCanvas | null>
         save: (canvas: SavedCanvas) => Promise<void>
         saveNow: (canvas: SavedCanvas) => void
+      }
+      secrets: {
+        scan: (folder: string, projectId?: string) => Promise<SecretsReport>
+        sync: (folder: string, projectId: string, keys?: string[]) => Promise<number>
+        set: (folder: string, key: string, value: string) => Promise<void>
+        remove: (
+          folder: string | null,
+          key: string,
+          where: { local: boolean; vercelProjectId?: string }
+        ) => Promise<void>
       }
       vercel: {
         getUser: () => Promise<{ username: string } | null>

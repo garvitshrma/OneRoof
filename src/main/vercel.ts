@@ -127,13 +127,15 @@ class VercelApiError extends Error {
   }
 }
 
-async function vercelApi<T>(
+export async function vercelApi<T>(
   endpoint: string,
   options: { method?: string; body?: unknown; query?: Record<string, string> } = {}
 ): Promise<T> {
   const args = ['api', endpoint, '--raw', '-X', options.method ?? 'GET']
   for (const [key, value] of Object.entries(options.query ?? {})) args.push('-q', `${key}=${value}`)
   if (options.body !== undefined) args.push('--input', '-')
+  // the CLI asks for confirmation on DELETE; OneRoof's UI already asked the user
+  if (options.method === 'DELETE') args.push('--dangerously-skip-permissions')
   const { done } = runVercel(args, {
     input: options.body !== undefined ? JSON.stringify(options.body) : undefined
   })

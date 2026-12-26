@@ -25,7 +25,9 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@xyflow/react": "^13.1.0",
     "isomorphic-git": "^1.45.16",
-    "vercel": "^69.10.0"
+    "vercel": "^69.10.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",

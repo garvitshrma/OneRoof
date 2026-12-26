@@ -69,10 +69,14 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
   const [pollKick, setPollKick] = useState(0)
   const [autoNote, setAutoNote] = useState<string | null>(null)
   const reconcileRef = useRef<(branch: string, commitSha: string) => Promise<void>>(async () => {})
+  const redeployRef = useRef<() => Promise<void>>(async () => {})
 
   // Which GitHub block feeds this one?
-  const connection = useNodeConnections({ handleType: 'target' })[0]
-  const source = useNodesData<Node<GithubNodeData>>(connection?.source ?? '')
+  // Several blocks can plug in (GitHub, Secrets): find the GitHub one
+  const connections = useNodeConnections({ handleType: 'target' })
+  const sources = useNodesData<Node<GithubNodeData>>(connections.map((c) => c.source))
+  const source = sources.find((n) => n.type === 'github') ?? sources[0]
+  const connection = connections.find((c) => c.source === source?.id)
   const github = connection && source?.type === 'github' ? source.data : undefined
 
   useEffect(() => {
@@ -149,6 +153,10 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
       setAutoNote("Vercel didn't start a deploy for your push, so oneroof started it.")
       await startDeploy({ branch, commitSha })
     }
+    redeployRef.current = async () => {
+      setAutoNote('Redeploying so your new keys take effect.')
+      await startDeploy()
+    }
   })
 
   // When our GitHub block pushes, watch closely and schedule the check
@@ -169,6 +177,16 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
       timers.forEach(clearTimeout)
     }
   }, [github?.repoFullName])
+
+  // The Secrets block asks for a redeploy after keys change
+  useEffect(() => {
+    const onRedeploy = (e: Event): void => {
+      const pid = (e as CustomEvent<{ projectId: string }>).detail?.projectId
+      if (pid && pid === data.projectId) void redeployRef.current()
+    }
+    window.addEventListener('oneroof:redeploy', onRedeploy)
+    return () => window.removeEventListener('oneroof:redeploy', onRedeploy)
+  }, [data.projectId])
 
   // The connection line mirrors the site's health: green = live, red = broken
   useEffect(() => {
