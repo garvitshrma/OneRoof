@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
   Background,
   BackgroundVariant,
   Controls,
@@ -19,6 +21,7 @@ import GithubNode from './nodes/GithubNode'
 import VercelNode from './nodes/VercelNode'
 import SecretsNode from './nodes/SecretsNode'
 import * as cmd from './commands'
+import AddBlockMenu from './components/AddBlockMenu'
 
 const nodeTypes = { code: CodeNode, github: GithubNode, vercel: VercelNode, secrets: SecretsNode }
 
@@ -68,12 +71,6 @@ function serialize(nodes: Node[], edges: Edge[], viewport?: Viewport): SavedCanv
   }
 }
 
-// Temporary until the add-block menu: add any starter block that's missing
-function withStarterBlocks(nodes: Node[]): Node[] {
-  const missing = initialNodes.filter((starter) => !nodes.some((n) => n.type === starter.type))
-  return [...nodes, ...missing]
-}
-
 export default function App(): React.JSX.Element {
   // undefined = still loading, null = nothing saved yet
   const [saved, setSaved] = useState<SavedCanvas | null | undefined>(undefined)
@@ -86,13 +83,18 @@ export default function App(): React.JSX.Element {
   }, [])
 
   if (saved === undefined) return <div className="app" />
-  return <Canvas saved={saved} />
+  // The provider lets Canvas itself use React Flow hooks (screen → canvas positions)
+  return (
+    <ReactFlowProvider>
+      <Canvas saved={saved} />
+    </ReactFlowProvider>
+  )
 }
 
 function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const hasSaved = !!saved && saved.nodes.length > 0
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
-    hasSaved ? withStarterBlocks(saved.nodes as Node[]) : initialNodes
+    hasSaved ? (saved.nodes as Node[]) : initialNodes
   )
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
     hasSaved ? (saved.edges as Edge[]) : initialEdges
@@ -135,12 +137,44 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     [setNodes, setEdges]
   )
 
+  // Route live progress from the main process into the runs store
+  useEffect(() => cmd.listenForProgress(), [])
+
   // Try one of these in DevTools (Ctrl+Shift+I) while running npm run dev
   useEffect(() => {
     if (import.meta.env.DEV) {
       ;(window as unknown as Record<string, unknown>).oneroofCommands = cmd
     }
   }, [])
+
+  // Add-block menu: from the toolbar button (block goes in the middle of the
+  // view) or from a right-click (block goes where you clicked)
+  const { screenToFlowPosition } = useReactFlow()
+  const [menu, setMenu] = useState<{ x: number; y: number; at?: XYPosition } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const onPaneContextMenu = useCallback(
+    (e: MouseEvent | React.MouseEvent) => {
+      e.preventDefault()
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        at: screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      })
+    },
+    [screenToFlowPosition]
+  )
+  const addBlock = useCallback(
+    (type: cmd.BlockType) => {
+      const middle = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+      const position = menu?.at ?? { x: middle.x - 140, y: middle.y - 100 }
+      setMenu(null)
+      cmd
+        .run('canvas.addBlock', { type, position })
+        .then(() => say(`Added a ${cmd.BLOCK_LABEL[type]} block · Ctrl+Z to undo`))
+        .catch((err: Error) => say(err.message, true))
+    },
+    [menu, screenToFlowPosition, say]
+  )
 
   // Drawing a line by hand goes through the same command the AI will use
   const onConnect = useCallback(
@@ -255,6 +289,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onPaneContextMenu={onPaneContextMenu}
         onBeforeDelete={onBeforeDelete}
         onNodeDragStart={onNodeDragStart}
         onNodeDragStop={onNodeDragStop}
@@ -269,6 +304,25 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
       </ReactFlow>
+
+      <button
+        className="add-block-btn"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          setMenu(menu ? null : { x: r.left, y: r.bottom + 8 })
+        }}
+        onMouseDown={(e) => e.stopPropagation()}
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+      >
+        <span aria-hidden="true">+</span> Add block
+      </button>
+
+      {nodes.length === 0 && (
+        <p className="empty-hint">Right-click anywhere, or press + Add block to start</p>
+      )}
+
+      {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
       {toast && (
         <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
           {toast.text}

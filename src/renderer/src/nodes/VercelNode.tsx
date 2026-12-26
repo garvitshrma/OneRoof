@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Handle,
   Position,
@@ -9,6 +9,8 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import { DeployIcon } from './icons'
+import * as cmd from '../commands'
+import { setRun, useNote, useRun, useRuns } from '../stores/runs'
 
 type VercelNodeData = {
   projectName?: string
@@ -26,13 +28,6 @@ type AuthState =
   | { status: 'waiting' }
   | { status: 'signed-in'; username: string }
 
-type DeployState =
-  | { status: 'idle' }
-  | { status: 'deploying'; message: string; logs: string[] }
-  | { status: 'done' }
-  | { status: 'needs-access' }
-  | { status: 'error'; error: string }
-
 type LatestDeployment = Awaited<ReturnType<typeof window.oneroof.vercel.latestDeployment>>
 
 const BUSY_STATES = ['QUEUED', 'INITIALIZING', 'BUILDING']
@@ -46,10 +41,7 @@ function timeAgo(ms: number): string {
   return `${Math.floor(s / 86400)} d ago`
 }
 
-const cleanError = (err: unknown, fallback: string): string =>
-  err instanceof Error
-    ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-    : fallback
+const cleanError = cmd.cleanError
 
 // "My-App" -> "my-app" (Vercel project names are lowercase)
 const toProjectName = (name: string): string =>
@@ -61,15 +53,14 @@ const toProjectName = (name: string): string =>
 export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): React.JSX.Element {
   const { updateNodeData, updateEdge } = useReactFlow()
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
-  const [deploy, setDeploy] = useState<DeployState>({ status: 'idle' })
+  // Deploy progress, notes and "watch closely" come from the shared runs store
+  const run = useRun(id)
+  const autoNote = useNote(id)
+  const fastUntil = useRuns((s) => s.fastUntil[id] ?? 0)
+  const deploying = run?.status === 'running'
 
   const [latest, setLatest] = useState<LatestDeployment>(null)
   const [watchError, setWatchError] = useState<string | null>(null)
-  const fastUntil = useRef(0) // poll quickly until this time (e.g. right after a push)
-  const [pollKick, setPollKick] = useState(0)
-  const [autoNote, setAutoNote] = useState<string | null>(null)
-  const reconcileRef = useRef<(branch: string, commitSha: string) => Promise<void>>(async () => {})
-  const redeployRef = useRef<() => Promise<void>>(async () => {})
 
   // Which GitHub block feeds this one?
   // Several blocks can plug in (GitHub, Secrets): find the GitHub one
@@ -94,23 +85,11 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
     if (repo && !data.projectName) updateNodeData(id, { projectName: toProjectName(repo) })
   }, [github?.repoFullName, github?.repoName, data.projectName, id, updateNodeData])
 
-  // Live progress messages for this block
-  useEffect(() => {
-    return window.oneroof.vercel.onDeployProgress((update) => {
-      if (update.nodeId !== id) return
-      setDeploy((prev) => ({
-        status: 'deploying',
-        message: update.message,
-        logs: update.logs?.length ? update.logs : prev.status === 'deploying' ? prev.logs : []
-      }))
-    })
-  }, [id])
-
   // Watch the latest deploy. Adaptive polling: every 3s while something is
   // building or just after a push, every 15s otherwise, and never while the
   // window is hidden (saves API calls and respects Vercel's rate limits).
   useEffect(() => {
-    if (auth.status !== 'signed-in' || !data.projectId || deploy.status === 'deploying') return
+    if (auth.status !== 'signed-in' || !data.projectId || deploying) return
     const projectId = data.projectId
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -128,7 +107,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
         }
       }
       if (cancelled) return
-      const fast = busy || Date.now() < fastUntil.current
+      const fast = busy || Date.now() < fastUntil
       timer = setTimeout(tick, fast ? 3000 : 15000)
     }
     tick()
@@ -136,57 +115,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
       cancelled = true
       clearTimeout(timer)
     }
-  }, [auth.status, data.projectId, deploy.status, pollKick])
-
-  // Reconciliation: after a push, make sure THAT commit actually gets deployed.
-  // Vercel normally deploys pushes by itself; if it hasn't started within ~25s,
-  // oneroof starts the deploy for that exact commit.
-  useEffect(() => {
-    reconcileRef.current = async (branch, commitSha) => {
-      if (!data.projectId) return
-      try {
-        const d = await window.oneroof.vercel.latestDeployment(data.projectId)
-        if (d?.commitSha === commitSha) return // Vercel picked it up
-      } catch {
-        // can't check right now: try deploying anyway
-      }
-      setAutoNote("Vercel didn't start a deploy for your push, so oneroof started it.")
-      await startDeploy({ branch, commitSha })
-    }
-    redeployRef.current = async () => {
-      setAutoNote('Redeploying so your new keys take effect.')
-      await startDeploy()
-    }
-  })
-
-  // When our GitHub block pushes, watch closely and schedule the check
-  useEffect(() => {
-    const timers: ReturnType<typeof setTimeout>[] = []
-    const onPushed = (e: Event): void => {
-      const detail = (e as CustomEvent<{ repoFullName: string; branch: string; commitSha: string }>)
-        .detail
-      if (!detail || detail.repoFullName !== github?.repoFullName) return
-      setAutoNote(null)
-      fastUntil.current = Date.now() + 3 * 60 * 1000
-      setPollKick((k) => k + 1)
-      timers.push(setTimeout(() => reconcileRef.current(detail.branch, detail.commitSha), 25000))
-    }
-    window.addEventListener('oneroof:pushed', onPushed)
-    return () => {
-      window.removeEventListener('oneroof:pushed', onPushed)
-      timers.forEach(clearTimeout)
-    }
-  }, [github?.repoFullName])
-
-  // The Secrets block asks for a redeploy after keys change
-  useEffect(() => {
-    const onRedeploy = (e: Event): void => {
-      const pid = (e as CustomEvent<{ projectId: string }>).detail?.projectId
-      if (pid && pid === data.projectId) void redeployRef.current()
-    }
-    window.addEventListener('oneroof:redeploy', onRedeploy)
-    return () => window.removeEventListener('oneroof:redeploy', onRedeploy)
-  }, [data.projectId])
+  }, [auth.status, data.projectId, deploying, fastUntil])
 
   // The connection line mirrors the site's health: green = live, red = broken
   useEffect(() => {
@@ -216,36 +145,13 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
     setAuth({ status: 'signed-out' })
   }
 
-  async function startDeploy(commit?: { branch: string; commitSha: string }): Promise<void> {
-    if (!connection || !github?.repoFullName || !data.projectName) return
-    setDeploy({ status: 'deploying', message: 'Starting…', logs: [] })
-    try {
-      const result = await window.oneroof.vercel.deploy({
-        nodeId: id,
-        projectName: data.projectName,
-        repoFullName: github.repoFullName,
-        ...commit
-      })
-      updateNodeData(id, {
-        projectId: result.projectId,
-        projectName: result.projectName,
-        url: result.url
-      })
-      updateEdge(connection.edgeId, { className: 'edge--live' })
-      setDeploy({ status: 'done' })
-    } catch (err) {
-      const message = cleanError(err, 'Deploy failed')
-      setDeploy(
-        message === 'NEEDS_GITHUB_ACCESS'
-          ? { status: 'needs-access' }
-          : { status: 'error', error: message }
-      )
-    }
+  function startDeploy(): void {
+    cmd.run('vercel.deploy', { blockId: id }).catch(() => {})
   }
 
   async function giveAccess(): Promise<void> {
     await window.oneroof.vercel.openGithubAccess()
-    setDeploy({ status: 'idle' }) // window closed: let them try again
+    setRun(id, undefined) // window closed: let them try again
   }
 
   // What's still missing before we can deploy? (null = ready)
@@ -314,7 +220,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               </a>
             )}
 
-            {deploy.status !== 'deploying' &&
+            {!deploying &&
               latest &&
               (BUSY_STATES.includes(latest.state) ? (
                 <>
@@ -346,14 +252,12 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
             {autoNote && <p className="hint">{autoNote}</p>}
             {!data.projectId && <p className="hint">Deploy once to start watching this project.</p>}
 
-            {deploy.status === 'deploying' ? (
+            {run?.status === 'running' ? (
               <>
-                <div className="status status--busy">{deploy.message}</div>
-                {deploy.logs.length > 0 && (
-                  <pre className="build-log">{deploy.logs.join('\n')}</pre>
-                )}
+                <div className="status status--busy">{run.message}</div>
+                {run.logs.length > 0 && <pre className="build-log">{run.logs.join('\n')}</pre>}
               </>
-            ) : deploy.status === 'needs-access' ? (
+            ) : run?.status === 'error' && run.code === 'NEEDS_GITHUB_ACCESS' ? (
               <>
                 <div className="message message--error">
                   Vercel can&apos;t see this GitHub repo yet. Give it access once, then deploy
@@ -371,13 +275,13 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               </button>
             )}
 
-            {deploy.status === 'done' && !latest && (
+            {run?.status === 'done' && !latest && (
               <div className="message message--ok">
                 Live! New pushes to GitHub will deploy automatically.
               </div>
             )}
-            {deploy.status === 'error' && (
-              <div className="message message--error build-error">{deploy.error}</div>
+            {run?.status === 'error' && run.code !== 'NEEDS_GITHUB_ACCESS' && (
+              <div className="message message--error build-error">{run.message}</div>
             )}
 
             <button className="nodrag btn-link" onClick={signOut}>

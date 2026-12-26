@@ -9,6 +9,8 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import { RepoIcon } from './icons'
+import * as cmd from '../commands'
+import { useRun } from '../stores/runs'
 
 type GithubNodeData = {
   repoName?: string
@@ -30,13 +32,6 @@ type AuthState =
 
 type CodeNodeData = { folderPath?: string; projectName?: string; isGitRepo?: boolean }
 
-// Live push status (also not saved)
-type PushState =
-  | { status: 'idle' }
-  | { status: 'pushing'; message: string }
-  | { status: 'done'; filesChanged: number }
-  | { status: 'error'; error: string }
-
 // "My Cool App" -> "my-cool-app" (GitHub-friendly)
 const toRepoName = (name: string): string =>
   name
@@ -44,15 +39,14 @@ const toRepoName = (name: string): string =>
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
 
-const cleanError = (err: unknown, fallback: string): string =>
-  err instanceof Error
-    ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-    : fallback
+const cleanError = cmd.cleanError
 
 export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): React.JSX.Element {
-  const { updateNodeData, updateEdge } = useReactFlow()
+  const { updateNodeData } = useReactFlow()
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
-  const [push, setPush] = useState<PushState>({ status: 'idle' })
+  // Push progress lives in the shared runs store, so it shows up here even
+  // when the AI (not this button) started the push
+  const push = useRun(id)
 
   // Which Code node is plugged into our left handle?
   const connections = useNodeConnections({ handleType: 'target' })
@@ -66,13 +60,6 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
       updateNodeData(id, { repoName: toRepoName(code.projectName) })
     }
   }, [code?.projectName, data.repoName, id, updateNodeData])
-
-  // Listen for live progress messages meant for this node
-  useEffect(() => {
-    return window.oneroof.github.onPushProgress((update) => {
-      if (update.nodeId === id) setPush({ status: 'pushing', message: update.message })
-    })
-  }, [id])
 
   // On first render, ask main whether someone is already signed in
   useEffect(() => {
@@ -101,34 +88,9 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
     await window.oneroof.github.cancelSignIn()
   }
 
-  async function pushCode(): Promise<void> {
-    if (!connection || !code?.folderPath || !data.repoName) return
-    setPush({ status: 'pushing', message: 'Starting…' })
-    try {
-      const result = await window.oneroof.github.push({
-        nodeId: id,
-        folderPath: code.folderPath,
-        repoName: data.repoName,
-        description: data.description,
-        visibility: data.visibility ?? 'private'
-      })
-      updateNodeData(id, { repoUrl: result.repoUrl, repoFullName: result.fullName })
-      updateNodeData(connection.source, { isGitRepo: true })
-      updateEdge(connection.edgeId, { className: 'edge--live' })
-      setPush({ status: 'done', filesChanged: result.filesChanged })
-      // Let other blocks (like Vercel) know a push just happened
-      window.dispatchEvent(
-        new CustomEvent('oneroof:pushed', {
-          detail: {
-            repoFullName: result.fullName,
-            branch: result.branch,
-            commitSha: result.commitSha
-          }
-        })
-      )
-    } catch (err) {
-      setPush({ status: 'error', error: cleanError(err, 'Push failed') })
-    }
+  function pushCode(): void {
+    // Errors also land in the runs store, which this block displays
+    cmd.run('github.push', { blockId: id }).catch(() => {})
   }
 
   // What's still missing before we can push? (null = ready)
@@ -226,7 +188,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
               </a>
             )}
 
-            {push.status === 'pushing' ? (
+            {push?.status === 'running' ? (
               <div className="status status--busy">{push.message}</div>
             ) : missing ? (
               <p className="hint hint--todo">{missing}</p>
@@ -236,14 +198,12 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
               </button>
             )}
 
-            {push.status === 'done' && (
-              <div className="message message--ok">
-                {push.filesChanged > 0
-                  ? `Pushed ${push.filesChanged} file${push.filesChanged === 1 ? '' : 's'}`
-                  : 'Already up to date'}
-              </div>
+            {push?.status === 'done' && push.detail && (
+              <div className="message message--ok">{push.detail}</div>
             )}
-            {push.status === 'error' && <div className="message message--error">{push.error}</div>}
+            {push?.status === 'error' && (
+              <div className="message message--error">{push.message}</div>
+            )}
 
             <button className="nodrag btn-link" onClick={signOut}>
               Sign out

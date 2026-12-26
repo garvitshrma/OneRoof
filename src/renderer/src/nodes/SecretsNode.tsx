@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Handle, Position, useNodeConnections, useNodesData, type Node } from '@xyflow/react'
 import { KeyIcon } from './icons'
+import * as cmd from '../commands'
+import { useRun } from '../stores/runs'
 
 type CodeData = { folderPath?: string }
 type VercelData = { projectId?: string; projectName?: string }
@@ -14,26 +16,28 @@ const STATUS_LABEL: Record<string, string> = {
   local: 'Local only'
 }
 
-const cleanError = (err: unknown, fallback: string): string =>
-  err instanceof Error
-    ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-    : fallback
+const cleanError = cmd.cleanError
 
 // Secrets block: reads the .env files of the connected Code block and keeps the
 // connected Vercel project in sync. It only ever sees key NAMES, never values.
-export default function SecretsNode(): React.JSX.Element {
+export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
   const input = useNodeConnections({ handleType: 'target' })
   const output = useNodeConnections({ handleType: 'source' })
   const codeNodes = useNodesData<Node<CodeData>>(input.map((c) => c.source))
   const vercelNodes = useNodesData<Node<VercelData>>(output.map((c) => c.target))
   const folder = codeNodes.find((n) => n.type === 'code')?.data.folderPath
-  const vercel = vercelNodes.find((n) => n.type === 'vercel')?.data
+  const vercelNode = vercelNodes.find((n) => n.type === 'vercel')
+  const vercel = vercelNode?.data
   const projectId = vercel?.projectId
 
   const [report, setReport] = useState<Report | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [note, setNote] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null) // reading .env / Vercel failed
+  // Saving, syncing and removing are commands: their progress lives in the runs store
+  const run = useRun(id)
+  const busy = run?.status === 'running' ? run.message : null
+  const [hideNote, setHideNote] = useState(0) // the done-time of the note the user dismissed
+  const note = run?.status === 'done' && run.at !== hideNote ? (run.detail ?? null) : null
+  const runError = run?.status === 'error' ? run.message : null
   const [adding, setAdding] = useState(false)
   const [newKey, setNewKey] = useState('')
   const [newValue, setNewValue] = useState('')
@@ -61,19 +65,15 @@ export default function SecretsNode(): React.JSX.Element {
     }
   }, [folder, refresh])
 
-  async function act(label: string, fn: () => Promise<unknown>, done?: string): Promise<void> {
-    setBusy(label)
-    setError(null)
-    try {
-      await fn()
-      if (done) setNote(done)
-      await refresh()
-    } catch (err) {
-      setError(cleanError(err, 'Something went wrong'))
-    } finally {
-      setBusy(null)
-    }
-  }
+  // After any command on this block finishes, read the keys again
+  const finishedAt = run && run.status !== 'running' ? run.at : 0
+  useEffect(() => {
+    if (!finishedAt) return
+    const t = setTimeout(() => void refresh(), 0)
+    return () => clearTimeout(t)
+  }, [finishedAt, refresh])
+
+  const act = (p: Promise<unknown>): Promise<void> => p.then(() => {}).catch(() => {})
 
   const toSync =
     report?.keys.filter(
@@ -83,26 +83,12 @@ export default function SecretsNode(): React.JSX.Element {
     toSync.length > 0 && toSync.every((k) => k.status !== 'missing' && k.status !== 'changed')
 
   async function sync(): Promise<void> {
-    if (!folder || !projectId) return
-    await act(
-      'sync',
-      () =>
-        window.oneroof.secrets.sync(
-          folder,
-          projectId,
-          toSync.map((k) => k.key)
-        ),
-      'Saved on Vercel. Redeploy so your site picks them up.'
-    )
+    await act(cmd.run('secrets.sync', { blockId: id, keys: toSync.map((k) => k.key) }))
   }
 
   async function save(): Promise<void> {
-    if (!folder || !newKey.trim()) return
-    await act(
-      'add',
-      () => window.oneroof.secrets.set(folder, newKey.trim(), newValue),
-      `Added ${newKey.trim()} to your .env`
-    )
+    if (!newKey.trim()) return
+    await act(cmd.run('secrets.set', { blockId: id, key: newKey.trim(), value: newValue }))
     setNewKey('')
     setNewValue('')
     setAdding(false)
@@ -111,18 +97,13 @@ export default function SecretsNode(): React.JSX.Element {
   async function remove(key: string, onVercel: boolean, local: boolean): Promise<void> {
     const places = [local && 'your .env file', onVercel && 'Vercel'].filter(Boolean).join(' and ')
     if (!window.confirm(`Remove ${key} from ${places}?`)) return
-    await act('remove', () =>
-      window.oneroof.secrets.remove(local ? (folder ?? null) : null, key, {
-        local,
-        vercelProjectId: onVercel ? projectId : undefined
-      })
-    )
+    await act(cmd.run('secrets.remove', { blockId: id, key, local, vercel: onVercel }))
   }
 
   function redeploy(): void {
-    if (!projectId) return
-    window.dispatchEvent(new CustomEvent('oneroof:redeploy', { detail: { projectId } }))
-    setNote(null)
+    if (!vercelNode) return
+    cmd.run('vercel.deploy', { blockId: vercelNode.id }).catch(() => {})
+    if (run?.status === 'done') setHideNote(run.at)
   }
 
   return (
@@ -250,7 +231,7 @@ export default function SecretsNode(): React.JSX.Element {
               <p className="hint hint--todo">
                 Connect to a deployed Vercel block to sync these keys
               </p>
-            ) : busy === 'sync' ? (
+            ) : busy && busy.startsWith('Saving keys') ? (
               <div className="status status--busy">Saving keys on Vercel…</div>
             ) : toSync.length > 0 ? (
               <button className="nodrag btn btn--primary" onClick={() => void sync()}>
@@ -276,6 +257,7 @@ export default function SecretsNode(): React.JSX.Element {
               <div className="message message--error">{report.vercelError}</div>
             )}
             {error && <div className="message message--error">{error}</div>}
+            {runError && <div className="message message--error">{runError}</div>}
           </>
         )}
       </div>

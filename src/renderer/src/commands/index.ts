@@ -2,10 +2,11 @@ import { z } from 'zod'
 import { getCanvas, type CommandDef } from './core'
 import { record } from './history'
 import { canvasCommands } from './canvas'
+import { worldCommands } from './world'
 
 // The one list of everything oneroof can do. Buttons, keyboard shortcuts and
 // (soon) the AI all go through run() below.
-export const commands = { ...canvasCommands }
+export const commands = { ...canvasCommands, ...worldCommands }
 
 export type CommandName = keyof typeof commands
 export type CommandInput<K extends CommandName> = z.input<(typeof commands)[K]['input']>
@@ -54,5 +55,6 @@ export function describeCommands(): Array<{
 }
 
 export { bindCanvas } from './core'
+export { listenForProgress, cleanError } from './world'
 export { undo, redo, grouped, record, canUndo, canRedo } from './history'
 export { BLOCK_TYPES, BLOCK_LABEL, type BlockType } from './canvas'
