@@ -5,6 +5,7 @@ import { registerGithubIpc } from './github'
 import { registerPushIpc } from './git-push'
 import { registerFolderIpc, rememberPickedFolder } from './folders'
 import { registerCanvasIpc } from './canvas-store'
+import { registerVercelIpc } from './vercel'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
@@ -45,7 +46,7 @@ function createWindow(): void {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
   // Set app user model id for windows
-  electronApp.setAppUserModelId('com.electron')
+  electronApp.setAppUserModelId('com.garvitshrma.oneroof')
 
   // Default open or close DevTools by F12 in development
   // and ignore CommandOrControl + R in production.
@@ -58,6 +59,7 @@ app.whenReady().then(() => {
   registerPushIpc()
   registerFolderIpc()
   registerCanvasIpc()
+  registerVercelIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

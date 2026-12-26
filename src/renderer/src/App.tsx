@@ -16,18 +16,26 @@ import {
 import '@xyflow/react/dist/style.css'
 import CodeNode from './nodes/CodeNode'
 import GithubNode from './nodes/GithubNode'
+import VercelNode from './nodes/VercelNode'
 
-const nodeTypes = { code: CodeNode, github: GithubNode }
+const nodeTypes = { code: CodeNode, github: GithubNode, vercel: VercelNode }
 
 const initialNodes: Node[] = [
   { id: 'code-1', type: 'code', position: { x: 80, y: 200 }, data: {} },
-  { id: 'github-1', type: 'github', position: { x: 460, y: 160 }, data: {} }
+  { id: 'github-1', type: 'github', position: { x: 460, y: 160 }, data: {} },
+  { id: 'vercel-1', type: 'vercel', position: { x: 840, y: 180 }, data: {} }
 ]
 const initialEdges: Edge[] = []
 
 // Mini-map dots use each block's type colour
 const minimapColor = (node: Node): string =>
-  node.type === 'code' ? '#E0A458' : node.type === 'github' ? '#A393EB' : '#5B6B85'
+  node.type === 'code'
+    ? '#E0A458'
+    : node.type === 'github'
+      ? '#A393EB'
+      : node.type === 'vercel'
+        ? '#5CC8D6'
+        : '#5B6B85'
 
 type SavedCanvas = NonNullable<Awaited<ReturnType<typeof window.oneroof.canvas.load>>>
 
@@ -55,6 +63,12 @@ function serialize(nodes: Node[], edges: Edge[], viewport?: Viewport): SavedCanv
   }
 }
 
+// Temporary until the add-block menu: add any starter block that's missing
+function withStarterBlocks(nodes: Node[]): Node[] {
+  const missing = initialNodes.filter((starter) => !nodes.some((n) => n.type === starter.type))
+  return [...nodes, ...missing]
+}
+
 export default function App(): React.JSX.Element {
   // undefined = still loading, null = nothing saved yet
   const [saved, setSaved] = useState<SavedCanvas | null | undefined>(undefined)
@@ -73,7 +87,7 @@ export default function App(): React.JSX.Element {
 function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const hasSaved = !!saved && saved.nodes.length > 0
   const [nodes, , onNodesChange] = useNodesState<Node>(
-    hasSaved ? (saved.nodes as Node[]) : initialNodes
+    hasSaved ? withStarterBlocks(saved.nodes as Node[]) : initialNodes
   )
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
     hasSaved ? (saved.edges as Edge[]) : initialEdges

@@ -10,6 +10,27 @@ const api = {
     save: (canvas: unknown) => ipcRenderer.invoke('canvas:save', canvas),
     saveNow: (canvas: unknown) => ipcRenderer.send('canvas:save-now', canvas)
   },
+  vercel: {
+    getUser: () => ipcRenderer.invoke('vercel:get-user'),
+    startSignIn: () => ipcRenderer.invoke('vercel:start-sign-in'),
+    finishSignIn: () => ipcRenderer.invoke('vercel:finish-sign-in'),
+    cancelSignIn: () => ipcRenderer.invoke('vercel:cancel-sign-in'),
+    signOut: () => ipcRenderer.invoke('vercel:sign-out'),
+    deploy: (request: unknown) => ipcRenderer.invoke('vercel:deploy', request),
+    openGithubAccess: () => ipcRenderer.invoke('vercel:open-github-access'),
+    latestDeployment: (projectId: string) =>
+      ipcRenderer.invoke('vercel:latest-deployment', projectId),
+    onDeployProgress: (
+      callback: (update: { nodeId: string; message: string; logs?: string[] }) => void
+    ) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        update: { nodeId: string; message: string; logs?: string[] }
+      ): void => callback(update)
+      ipcRenderer.on('vercel:deploy-progress', listener)
+      return () => ipcRenderer.removeListener('vercel:deploy-progress', listener)
+    }
+  },
   github: {
     getUser: () => ipcRenderer.invoke('github:get-user'),
     startSignIn: () => ipcRenderer.invoke('github:start-sign-in'),

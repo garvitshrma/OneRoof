@@ -116,6 +116,16 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
       updateNodeData(connection.source, { isGitRepo: true })
       updateEdge(connection.edgeId, { className: 'edge--live' })
       setPush({ status: 'done', filesChanged: result.filesChanged })
+      // Let other blocks (like Vercel) know a push just happened
+      window.dispatchEvent(
+        new CustomEvent('oneroof:pushed', {
+          detail: {
+            repoFullName: result.fullName,
+            branch: result.branch,
+            commitSha: result.commitSha
+          }
+        })
+      )
     } catch (err) {
       setPush({ status: 'error', error: cleanError(err, 'Push failed') })
     }
@@ -241,6 +251,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
           </>
         )}
       </div>
+      <Handle type="source" position={Position.Right} />
     </div>
   )
 }

@@ -15,6 +15,7 @@
 
   --code: #e0a458; /* amber, a folder on a desk */
   --github: #a393eb; /* soft violet */
+  --vercel: #5cc8d6; /* cool cyan, the sky your site goes live in */
   --ok: #4cc38a;
   --error: #f08080;
   --busy: #7eb0ff;
@@ -97,6 +98,9 @@ body {
 }
 .node--github {
   --accent: var(--github);
+}
+.node--vercel {
+  --accent: var(--vercel);
 }
 
 .react-flow__node.selected .node {
@@ -387,4 +391,41 @@ body {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ───────────── Vercel bits ───────────── */
+.live-url {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.build-log,
+.build-error {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.build-log {
+  margin: 0;
+  max-height: 110px;
+  overflow: auto;
+  padding: 8px 9px;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.react-flow__edge.edge--error .react-flow__edge-path {
+  stroke: var(--error);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 5;
+}
+.commit {
+  font-size: 12px;
+  margin-top: -6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

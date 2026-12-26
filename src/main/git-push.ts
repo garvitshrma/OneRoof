@@ -20,6 +20,8 @@ export type PushResult = {
   repoUrl: string
   fullName: string
   filesChanged: number
+  branch: string
+  commitSha: string
 }
 
 type Report = (message: string) => void
@@ -201,7 +203,8 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   })
   if (!result.ok) throw new Error(result.error || 'GitHub rejected the upload')
 
-  return { repoUrl: repo.htmlUrl, fullName: repo.fullName, filesChanged }
+  const commitSha = await git.resolveRef({ fs, dir, ref: branch })
+  return { repoUrl: repo.htmlUrl, fullName: repo.fullName, filesChanged, branch, commitSha }
 }
 
 // --- IPC ---
