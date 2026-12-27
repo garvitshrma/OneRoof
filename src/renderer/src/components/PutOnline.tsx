@@ -3,6 +3,7 @@ import type { Edge, Node } from '@xyflow/react'
 import { cancelWaiting, cleanError } from '../commands'
 import { useRun } from '../stores/runs'
 import { findChain, isOnline, liveLinks, planSteps, type Step } from '../setup/putOnline'
+import { focusBlock, fitAll } from '../setup/camera'
 
 // The one button: saves your code and does every step needed to have it
 // online, in order, as a checklist you can watch. Running it again later only
@@ -77,6 +78,8 @@ export default function PutOnline({
           patch(i, { status: 'skipped', detail: why })
           continue
         }
+        // Show the block that's doing the work
+        focusBlock(s.blockId, { zoom: 0.9, duration: 450 })
         await s.go(s.key === 'push' && note ? note : undefined)
         patch(i, { status: 'done' })
       } catch (err) {
@@ -89,6 +92,7 @@ export default function PutOnline({
     setMessage('')
     setRunning(false)
     setFinished(true)
+    fitAll()
   }
 
   function reset(): void {
@@ -98,7 +102,9 @@ export default function PutOnline({
   }
 
   const links = finished ? liveLinks(chain.code.id) : {}
-  const label = online ? 'Save and update' : 'Put it online'
+  // Nothing to host (only GitHub): it's simply a save
+  const hosts = !!(chain.vercel || chain.render)
+  const label = !hosts ? 'Save to GitHub' : online ? 'Save and update' : 'Put it online'
 
   return (
     <div className={`put-online${open ? ' is-open' : ''}`}>
@@ -106,12 +112,12 @@ export default function PutOnline({
         <div className="put-card" role="region" aria-label="Put it online">
           <header className="put-head">
             <div>
-              <strong>
-                {finished ? 'You’re online' : online ? 'Save and update' : 'Put it online'}
-              </strong>
+              <strong>{finished ? (hosts ? 'You’re online' : 'Saved to GitHub') : label}</strong>
               <span>
                 {finished
-                  ? 'Everything is done. Changes you save later go live the same way.'
+                  ? hosts
+                    ? 'Everything is done. Changes you save later go live the same way.'
+                    : 'Your code is safe on GitHub. Press Save to GitHub again after changes.'
                   : running
                     ? 'Working through the list. You can keep using oneroof.'
                     : failedAt !== null
@@ -142,8 +148,13 @@ export default function PutOnline({
             ))}
           </ol>
 
-          {finished && (links.website || links.backend) && (
+          {finished && (links.website || links.backend || (!hosts && links.repo)) && (
             <div className="put-links">
+              {!hosts && links.repo && (
+                <a href={links.repo} target="_blank" rel="noreferrer">
+                  Open on GitHub
+                </a>
+              )}
               {links.website && (
                 <a href={links.website} target="_blank" rel="noreferrer">
                   Open your website

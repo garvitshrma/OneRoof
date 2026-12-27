@@ -80,6 +80,7 @@ type ProjectScan = {
     framework: string
   } | null
   keyCount: number
+  appKind: string | null
 }
 
 declare global {

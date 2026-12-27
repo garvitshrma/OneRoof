@@ -24,6 +24,8 @@ export type ProjectScan = {
     framework: string
   } | null
   keyCount: number
+  // Not a web project at all (desktop, mobile, game): nothing to host
+  appKind: string | null
 }
 
 const SERVER_DEPS: Record<string, string> = {
@@ -125,7 +127,34 @@ function countKeys(folder: string): number {
   return names.size
 }
 
+// Apps that don't run on a web host, whatever web tools they use inside
+function appKindOf(folder: string): string | null {
+  const has = (p: string): boolean => existsSync(join(folder, p))
+  if (has('pubspec.yaml')) return 'Flutter app'
+  if (has('ProjectSettings') && has('Assets')) return 'Unity project'
+  if (has('src-tauri')) return 'Tauri desktop app'
+  if (has('package.json')) {
+    const { deps } = readPkg(folder)
+    if ('electron' in deps || 'electron-vite' in deps) return 'Electron desktop app'
+    if ('@tauri-apps/api' in deps || '@tauri-apps/cli' in deps) return 'Tauri desktop app'
+    if ('react-native' in deps || 'expo' in deps) return 'mobile app'
+  }
+  return null
+}
+
 export function scanProject(folder: string): ProjectScan {
+  const appKind = appKindOf(folder)
+  if (appKind) {
+    return {
+      name: basename(folder),
+      isGitRepo: existsSync(join(folder, '.git')),
+      website: null,
+      websiteElsewhere: null,
+      backend: null,
+      keyCount: countKeys(folder),
+      appKind
+    }
+  }
   const website = websiteAt(folder)
   let websiteElsewhere: string | null = null
   if (!website) {
@@ -142,7 +171,8 @@ export function scanProject(folder: string): ProjectScan {
     website,
     websiteElsewhere,
     backend: findBackend(folder, !!website),
-    keyCount: countKeys(folder)
+    keyCount: countKeys(folder),
+    appKind: null
   }
 }
 

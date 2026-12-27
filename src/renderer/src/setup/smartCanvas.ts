@@ -1,6 +1,7 @@
 import type { Node, XYPosition } from '@xyflow/react'
 import * as cmd from '../commands'
 import { getCanvas } from '../commands/core'
+import { fitAll, focusBlock, pause } from './camera'
 
 export type ProjectScan = Awaited<ReturnType<typeof window.oneroof.project.scan>>
 
@@ -27,7 +28,14 @@ export function describePlan(scan: ProjectScan): string[] {
     lines.push(`Your ${scan.backend.framework} backend${where}, running free on Render`)
   }
   if (scan.website && scan.backend) lines.push('The website and backend connected to each other')
-  if (scan.keyCount > 0) {
+  if (!scan.website && !scan.backend) {
+    lines.push(
+      scan.appKind
+        ? `Nothing to host: a ${scan.appKind} doesn't run on a web server`
+        : 'No website or backend found, so nothing to host yet'
+    )
+  }
+  if ((scan.website || scan.backend) && scan.keyCount > 0) {
     lines.push(
       `${scan.keyCount} private key${scan.keyCount === 1 ? '' : 's'} from your .env, sent where they're needed`
     )
@@ -39,11 +47,10 @@ export function describePlan(scan: ProjectScan): string[] {
 // One undo step. Returns the new Code block's id.
 export async function buildProjectCanvas(folderPath: string, scan: ProjectScan): Promise<string> {
   const ctx = getCanvas()
-  // A website is assumed when nothing else was found: a folder of files can
-  // still go online as a static site
-  const website = !!scan.website || !scan.backend
+  const website = !!scan.website
   const backend = !!scan.backend
-  const keys = scan.keyCount > 0
+  // Keys only matter when something runs online to use them
+  const keys = scan.keyCount > 0 && (website || backend)
   const repo = toRepoName(scan.name)
 
   return cmd.grouped(`Set up ${scan.name}`, async () => {
@@ -66,6 +73,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
       position: at(0, website ? 120 : 40)
     })
     await cmd.run('canvas.setFolder', { blockId: code.blockId, folderPath })
+    await show(code.blockId)
 
     const gh = await cmd.run('canvas.addBlock', {
       type: 'github',
@@ -74,6 +82,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
     await cmd.run('canvas.connect', { from: code.blockId, to: gh.blockId })
     await cmd.run('canvas.setField', { blockId: gh.blockId, field: 'repoName', value: repo })
     await cmd.run('canvas.setField', { blockId: gh.blockId, field: 'visibility', value: 'private' })
+    await show(gh.blockId)
 
     let vercelId: string | null = null
     if (website) {
@@ -81,6 +90,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
       vercelId = v.blockId
       await cmd.run('canvas.connect', { from: gh.blockId, to: v.blockId })
       await cmd.run('canvas.setField', { blockId: v.blockId, field: 'projectName', value: repo })
+      await show(v.blockId)
     }
 
     let renderId: string | null = null
@@ -106,6 +116,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
         await cmd.run('canvas.setField', { blockId: r.blockId, field, value })
       }
       if (vercelId) await cmd.run('canvas.connect', { from: r.blockId, to: vercelId })
+      await show(r.blockId)
     }
 
     if (keys) {
@@ -116,7 +127,17 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
       await cmd.run('canvas.connect', { from: code.blockId, to: s.blockId })
       if (vercelId) await cmd.run('canvas.connect', { from: s.blockId, to: vercelId })
       if (renderId) await cmd.run('canvas.connect', { from: s.blockId, to: renderId })
+      await show(s.blockId)
     }
+    // Step back to show the whole thing
+    await pause(250)
+    fitAll()
     return code.blockId
   })
+}
+
+// Glide to the block that was just made and give people a moment to see it
+async function show(blockId: string): Promise<void> {
+  focusBlock(blockId, { zoom: 0.95, duration: 420 })
+  await pause(620)
 }

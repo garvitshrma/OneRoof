@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import Logo from './Logo'
 import { BlockIcon } from '../nodes/icons'
 import { cleanError } from '../commands'
-import { buildProjectCanvas, describePlan, type ProjectScan } from '../setup/smartCanvas'
+import { describePlan, type ProjectScan } from '../setup/smartCanvas'
 
 // First run: connect your accounts once, pick a folder, get a ready canvas.
 // Also opened later (at the folder step) to put another folder online.
@@ -20,11 +20,12 @@ type Account = {
 export default function SetupWizard({
   start,
   onClose,
-  onBuilt
+  onBuild
 }: {
   start: SetupStart
   onClose: () => void
-  onBuilt: (codeId: string) => void
+  // Hands the folder back: the canvas builds it once this window has closed
+  onBuild: (folderPath: string, scan: ProjectScan) => void
 }): React.JSX.Element {
   const [step, setStep] = useState<Step>(start)
   const [github, setGithub] = useState<Account>({ state: 'checking' })
@@ -120,7 +121,7 @@ export default function SetupWizard({
           <FolderStep
             vercelIn={vercel.state === 'in'}
             renderIn={render.state === 'in'}
-            onBuilt={onBuilt}
+            onBuild={onBuild}
           />
         )}
       </div>
@@ -312,15 +313,16 @@ function RenderRow({ state, setState }: RowProps): React.JSX.Element {
 function FolderStep({
   vercelIn,
   renderIn,
-  onBuilt
+  onBuild
 }: {
   vercelIn: boolean
   renderIn: boolean
-  onBuilt: (codeId: string) => void
+  // Hands the folder back: the canvas builds it once this window has closed
+  onBuild: (folderPath: string, scan: ProjectScan) => void
 }): React.JSX.Element {
   const [folder, setFolder] = useState<string | null>(null)
   const [scan, setScan] = useState<ProjectScan | null>(null)
-  const [busy, setBusy] = useState<'scan' | 'build' | null>(null)
+  const [busy, setBusy] = useState<'scan' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function choose(): Promise<void> {
@@ -339,20 +341,21 @@ function FolderStep({
     }
   }
 
-  async function build(): Promise<void> {
-    if (!folder || !scan) return
-    setBusy('build')
-    setError(null)
-    try {
-      onBuilt(await buildProjectCanvas(folder, scan))
-    } catch (err) {
-      setError(cleanError(err, "Couldn't set up the canvas"))
-      setBusy(null)
-    }
+  function build(): void {
+    if (folder && scan) onBuild(folder, scan)
   }
 
-  const website = scan && (!!scan.website || !scan.backend)
+  const website = !!scan?.website
   const heads: string[] = []
+  if (scan?.appKind) {
+    heads.push(
+      `This looks like a ${scan.appKind}. Those run on people's devices, not on a web host, so oneroof will keep it safe on GitHub. If part of it is a website, pick that folder instead.`
+    )
+  } else if (scan && !scan.website && !scan.backend && !scan.websiteElsewhere) {
+    heads.push(
+      "oneroof didn't find a website (index.html or a site's package.json at the top) or a backend (in backend/, server/ or api/), so it will just save the code to GitHub."
+    )
+  }
   if (scan?.websiteElsewhere && !scan.website) {
     heads.push(
       `There's a website in ${scan.websiteElsewhere}/. oneroof puts websites online from the top of the folder for now, so pick ${scan.websiteElsewhere}/ itself if that's what you want online.`
@@ -417,9 +420,13 @@ function FolderStep({
       {error && <p className="setup-error">{error}</p>}
 
       <footer className="setup-foot">
-        <span className="setup-foot-note">Nothing goes online until you press Put it online.</span>
+        <span className="setup-foot-note">
+          {scan && !scan.website && !scan.backend
+            ? 'Nothing is uploaded until you press Save to GitHub.'
+            : 'Nothing goes online until you press Put it online.'}
+        </span>
         <button className="btn btn--primary" disabled={!scan || !!busy} onClick={build}>
-          {busy === 'build' ? 'Setting up…' : 'Set up my canvas'}
+          Set up my canvas
         </button>
       </footer>
     </section>

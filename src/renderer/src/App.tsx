@@ -29,6 +29,8 @@ import AiDock from './components/AiDock'
 import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
 import PutOnline from './components/PutOnline'
+import { bindCamera } from './setup/camera'
+import { buildProjectCanvas, type ProjectScan } from './setup/smartCanvas'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
 import ActivityPanel from './components/panels/ActivityPanel'
 import ProjectsPanel from './components/panels/ProjectsPanel'
@@ -197,7 +199,26 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
 
   // Add-block menu: from the toolbar button (block goes in the middle of the
   // view) or from a right-click (block goes where you clicked)
-  const { screenToFlowPosition, fitView } = useReactFlow()
+  const { screenToFlowPosition, fitView, setCenter } = useReactFlow()
+
+  // Setup and the checklist move the view to the block being worked on
+  useEffect(
+    () =>
+      bindCamera({
+        focus: (blockId, opts) => {
+          const n = nodesRef.current.find((x) => x.id === blockId)
+          if (!n) return
+          const w = n.measured?.width ?? 270
+          const h = n.measured?.height ?? 220
+          void setCenter(n.position.x + w / 2, n.position.y + h / 2, {
+            zoom: opts?.zoom ?? 0.95,
+            duration: opts?.duration ?? 420
+          })
+        },
+        fitAll: () => void fitView({ padding: 0.22, maxZoom: 1, duration: 550 })
+      }),
+    [setCenter, fitView]
+  )
   const [menu, setMenu] = useState<{ x: number; y: number; at?: XYPosition } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const onPaneContextMenu = useCallback(
@@ -349,15 +370,19 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     }
     setSetup(null)
   }, [])
-  const onBuilt = useCallback(() => {
-    closeSetup()
-    setPanel(null)
-    // Let React draw the new blocks, then bring them into view
-    setTimeout(() => {
-      void fitView({ padding: 0.25, maxZoom: 1, duration: 450 })
-      setPutSignal((n) => n + 1)
-    }, 60)
-  }, [closeSetup, fitView])
+  // Close the setup first, so people watch the blocks appear one by one
+  const onBuild = useCallback(
+    (folderPath: string, scan: ProjectScan) => {
+      closeSetup()
+      setPanel(null)
+      setTimeout(() => {
+        buildProjectCanvas(folderPath, scan)
+          .then(() => setTimeout(() => setPutSignal((n) => n + 1), 600))
+          .catch((err: Error) => say(err.message, true))
+      }, 200)
+    },
+    [closeSetup, say]
+  )
   const viewMiddle = useCallback(() => {
     const m = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     return { x: m.x - 500, y: m.y - 200 }
@@ -443,7 +468,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
 
       {setup && (
         <BlockBoundary name="Setup">
-          <SetupWizard start={setup} onClose={closeSetup} onBuilt={onBuilt} />
+          <SetupWizard start={setup} onClose={closeSetup} onBuild={onBuild} />
         </BlockBoundary>
       )}
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
