@@ -25,7 +25,7 @@ export default function SetupWizard({
   start: SetupStart
   onClose: () => void
   // Hands the folder back: the canvas builds it once this window has closed
-  onBuild: (folderPath: string, scan: ProjectScan) => void
+  onBuild: (folderPath: string, scan: ProjectScan, goOnline: boolean) => void
 }): React.JSX.Element {
   const [step, setStep] = useState<Step>(start)
   const [github, setGithub] = useState<Account>({ state: 'checking' })
@@ -318,7 +318,7 @@ function FolderStep({
   vercelIn: boolean
   renderIn: boolean
   // Hands the folder back: the canvas builds it once this window has closed
-  onBuild: (folderPath: string, scan: ProjectScan) => void
+  onBuild: (folderPath: string, scan: ProjectScan, goOnline: boolean) => void
 }): React.JSX.Element {
   const [folder, setFolder] = useState<string | null>(null)
   const [scan, setScan] = useState<ProjectScan | null>(null)
@@ -341,9 +341,10 @@ function FolderStep({
     }
   }
 
-  function build(): void {
-    if (folder && scan) onBuild(folder, scan)
+  function build(goOnline: boolean): void {
+    if (folder && scan) onBuild(folder, scan, goOnline)
   }
+  const hosts = !!scan && (!!scan.website || !!scan.backend)
 
   const website = !!scan?.website
   const heads: string[] = []
@@ -420,13 +421,15 @@ function FolderStep({
       {error && <p className="setup-error">{error}</p>}
 
       <footer className="setup-foot">
-        <span className="setup-foot-note">
-          {scan && !scan.website && !scan.backend
-            ? 'Nothing is uploaded until you press Save to GitHub.'
-            : 'Nothing goes online until you press Put it online.'}
-        </span>
-        <button className="btn btn--primary" disabled={!scan || !!busy} onClick={build}>
-          Set up my canvas
+        <button className="btn btn--ghost" disabled={!scan || !!busy} onClick={() => build(false)}>
+          Only set up the canvas
+        </button>
+        <button
+          className="btn btn--primary setup-go"
+          disabled={!scan || !!busy}
+          onClick={() => build(true)}
+        >
+          {hosts ? 'Put it online' : 'Save to GitHub'}
         </button>
       </footer>
     </section>

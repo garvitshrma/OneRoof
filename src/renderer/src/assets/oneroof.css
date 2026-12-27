@@ -1701,3 +1701,52 @@ body {
   .setup-backdrop, .setup, .put-card { animation: none; }
   .put-step.is-running .put-mark { animation-duration: 2.4s; }
 }
+
+/* ═══════════ Project frames ═══════════ */
+.canvas-area .react-flow__node-area {
+  pointer-events: none !important; /* the inside lets clicks through to the canvas */
+  cursor: default;
+}
+.area {
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid #25252a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  transition: border-color 0.25s, background 0.25s;
+}
+.area--online { border-color: rgba(95, 211, 141, 0.22); }
+.area--busy { border-color: rgba(143, 180, 255, 0.35); background: rgba(143, 180, 255, 0.025); }
+.area-head {
+  pointer-events: all;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 12px 0 14px;
+  cursor: grab;
+}
+.area-head:active { cursor: grabbing; }
+.area-grip { display: grid; grid-template-columns: repeat(3, 3px); gap: 3px; opacity: 0.45; }
+.area-grip i { width: 3px; height: 3px; border-radius: 50%; background: var(--ink-faint); box-shadow: 0 6px 0 var(--ink-faint); }
+.area-title { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.area-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.area-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #4a4a52; }
+.area--online .area-status { color: #8fe3b0; }
+.area--online .area-status::before { background: var(--ok); box-shadow: 0 0 0 3px rgba(95, 211, 141, 0.15); }
+.area--busy .area-status { color: var(--blue); }
+.area--busy .area-status::before { background: var(--blue); animation: area-pulse 1s ease-in-out infinite; }
+@keyframes area-pulse { 50% { opacity: 0.3; } }
+.area-btn { margin-left: auto; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+.put-project { font-size: 11.5px; font-weight: 800; color: var(--blue); }
+.setup-foot .btn--ghost { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .area--busy .area-status::before { animation: none; } }

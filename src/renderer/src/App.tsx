@@ -28,7 +28,10 @@ import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
-import PutOnline from './components/PutOnline'
+import PutOnline, { type PutSignal } from './components/PutOnline'
+import AreaNode, { type AreaData } from './nodes/AreaNode'
+import { projectAreas } from './setup/areas'
+import { findChain, isOnline } from './setup/putOnline'
 import { bindCamera } from './setup/camera'
 import { buildProjectCanvas, type ProjectScan } from './setup/smartCanvas'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
@@ -48,7 +51,8 @@ const nodeTypes = {
   vercel: withBoundary('Vercel', VercelNode),
   secrets: withBoundary('Secrets', SecretsNode),
   render: withBoundary('Render', RenderNode),
-  ghost: GhostNode
+  ghost: GhostNode,
+  area: AreaNode
 }
 
 const initialNodes: Node[] = [
@@ -71,7 +75,9 @@ const minimapColor = (node: Node): string =>
           ? '#E98AA8'
           : node.type === 'render'
             ? '#C9D46A'
-            : '#5B6B85'
+            : node.type === 'area'
+              ? 'rgba(255, 255, 255, 0.04)'
+              : '#5B6B85'
 
 type SavedCanvas = NonNullable<Awaited<ReturnType<typeof window.oneroof.canvas.load>>>
 
@@ -139,7 +145,12 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
       ? 'welcome'
       : null
   )
-  const [putSignal, setPutSignal] = useState(0)
+  const [putSignal, setPutSignal] = useState<PutSignal>({ n: 0, codeId: null, auto: false })
+  const [busyProject, setBusyProject] = useState<string | null>(null)
+  const putProject = useCallback(
+    (codeId: string, auto = false) => setPutSignal((s) => ({ n: s.n + 1, codeId, auto })),
+    []
+  )
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
     hasSaved ? (saved.nodes as Node[]) : initialNodes
   )
@@ -278,13 +289,42 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   // Dragging is direct manipulation (60 updates a second), so it isn't a
   // command while it happens. When the drag ends we record ONE undo step.
   const dragStart = useRef(new Map<string, XYPosition>())
-  const onNodeDragStart = useCallback((_e: unknown, _n: Node, dragged: Node[]) => {
+  // Dragging a project frame moves every block in it
+  const frameDrag = useRef<{ from: XYPosition; members: Map<string, XYPosition> } | null>(null)
+  const onNodeDragStart = useCallback((_e: unknown, node: Node, dragged: Node[]) => {
+    if (node.type === 'area') {
+      const ids = new Set((node.data as { members?: string[] }).members ?? [])
+      const members = new Map(
+        nodesRef.current.filter((n) => ids.has(n.id)).map((n) => [n.id, n.position])
+      )
+      frameDrag.current = { from: node.position, members }
+      dragStart.current = members
+      return
+    }
+    frameDrag.current = null
     dragStart.current = new Map(dragged.map((n) => [n.id, n.position]))
   }, [])
+  const onNodeDrag = useCallback(
+    (_e: unknown, node: Node) => {
+      const f = frameDrag.current
+      if (!f || node.type !== 'area') return
+      const dx = node.position.x - f.from.x
+      const dy = node.position.y - f.from.y
+      setNodes((ns) =>
+        ns.map((n) => {
+          const p = f.members.get(n.id)
+          return p ? { ...n, position: { x: p.x + dx, y: p.y + dy } } : n
+        })
+      )
+    },
+    [setNodes]
+  )
   const onNodeDragStop = useCallback(
     (_e: unknown, _n: Node, dragged: Node[]) => {
       const before = dragStart.current
-      const after = new Map(dragged.map((n) => [n.id, n.position]))
+      const moving = frameDrag.current ? nodesRef.current.filter((n) => before.has(n.id)) : dragged
+      frameDrag.current = null
+      const after = new Map(moving.map((n) => [n.id, n.position]))
       const moved = [...after].some(([id, p]) => {
         const b = before.get(id)
         return !b || b.x !== p.x || b.y !== p.y
@@ -357,7 +397,48 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   // The AI's plan, drawn as see-through ghosts. Shown only, never saved.
   const aiItems = useAi((s) => s.items)
   const ghosts = useMemo(() => ghostsFor(aiItems, nodes), [aiItems, nodes])
-  const shownNodes = useMemo(() => [...nodes, ...ghosts.nodes], [nodes, ghosts.nodes])
+  // Project frames sit behind their blocks. Worked out fresh, never saved.
+  const areaNodes = useMemo((): Node[] => {
+    const graph = { nodes, edges }
+    return projectAreas(nodes, edges).map((a) => {
+      const chain = findChain(a.codeId, graph)
+      const hosts = !!(chain?.vercel || chain?.render)
+      const online = isOnline(a.codeId, graph)
+      const data: AreaData & { members: string[] } = {
+        title: a.title,
+        codeId: a.codeId,
+        members: a.members,
+        status:
+          busyProject === a.codeId ? 'busy' : !hosts ? 'github' : online ? 'online' : 'offline',
+        label: !chain
+          ? 'Choose a folder first'
+          : !hosts
+            ? 'Save to GitHub'
+            : online
+              ? 'Save and update'
+              : 'Put it online',
+        onPut: (codeId) => (findChain(codeId) ? putProject(codeId) : undefined)
+      }
+      return {
+        id: a.id,
+        type: 'area',
+        position: { x: a.x, y: a.y },
+        width: a.width,
+        height: a.height,
+        data,
+        zIndex: -1,
+        dragHandle: '.area-head',
+        selectable: false,
+        deletable: false,
+        connectable: false,
+        focusable: false
+      }
+    })
+  }, [nodes, edges, busyProject, putProject])
+  const shownNodes = useMemo(
+    () => [...areaNodes, ...nodes, ...ghosts.nodes],
+    [areaNodes, nodes, ghosts.nodes]
+  )
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
   const [panel, setPanel] = useState<PanelId | null>(null)
@@ -372,16 +453,16 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   }, [])
   // Close the setup first, so people watch the blocks appear one by one
   const onBuild = useCallback(
-    (folderPath: string, scan: ProjectScan) => {
+    (folderPath: string, scan: ProjectScan, goOnline: boolean) => {
       closeSetup()
       setPanel(null)
       setTimeout(() => {
         buildProjectCanvas(folderPath, scan)
-          .then(() => setTimeout(() => setPutSignal((n) => n + 1), 600))
+          .then((codeId) => setTimeout(() => putProject(codeId, goOnline), 600))
           .catch((err: Error) => say(err.message, true))
       }, 200)
     },
-    [closeSetup, say]
+    [closeSetup, say, putProject]
   )
   const viewMiddle = useCallback(() => {
     const m = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
@@ -409,6 +490,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           onPaneContextMenu={onPaneContextMenu}
           onBeforeDelete={onBeforeDelete}
           onNodeDragStart={onNodeDragStart}
+          onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           onMoveEnd={onMoveEnd}
           forceColorMode="dark"
@@ -452,7 +534,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           </div>
         )}
         <BlockBoundary name="Put it online">
-          <PutOnline nodes={nodes} edges={edges} openSignal={putSignal} />
+          <PutOnline nodes={nodes} edges={edges} signal={putSignal} onBusy={setBusyProject} />
         </BlockBoundary>
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">

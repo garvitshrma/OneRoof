@@ -61,7 +61,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
     const rest = ctx.getNodes()
     const origin: XYPosition = rest.length
       ? {
-          x: Math.max(...rest.map((n) => n.position.x)) + 460,
+          x: Math.max(...rest.map((n) => n.position.x)) + 560,
           y: Math.min(...rest.map((n) => n.position.y))
         }
       : { x: 80, y: 80 }
