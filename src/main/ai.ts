@@ -169,6 +169,12 @@ function slim(schema: unknown): Record<string, unknown> {
   return walk(schema) as Record<string, unknown>
 }
 
+// Reasoning models (gpt-oss, o-series) can think less for simple jobs like ours:
+// faster answers and more room for the actual plan
+function reasoningOptions(model: string): Record<string, unknown> {
+  return /gpt-oss|(^|\/)o\d/.test(model) ? { reasoning_effort: 'low' } : {}
+}
+
 // OpenAI tool names can't contain dots: canvas.addBlock <-> canvas__addBlock
 const toWire = (name: string): string => name.replace(/\./g, '__')
 const fromWire = (name: string): string => name.replace(/__/g, '.')
@@ -176,6 +182,7 @@ const fromWire = (name: string): string => name.replace(/__/g, '.')
 type WireMessage = Record<string, unknown>
 type Completion = {
   choices?: Array<{
+    finish_reason?: string
     message?: {
       content?: string | null
       tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>
@@ -186,7 +193,9 @@ type Completion = {
 // The model plans by "calling" our commands. Nothing runs here: each call is
 // answered with "planned", so models that call one tool at a time keep going
 // until the whole plan is written. The renderer shows it and runs it later.
-async function plan(req: PlanRequest): Promise<{ text: string; steps: PlannedStep[] }> {
+async function plan(
+  req: PlanRequest
+): Promise<{ text: string; steps: PlannedStep[]; rounds: number; finish: string }> {
   const s = loadSettings()
   const key = readKey(s.provider)
   if (!key) throw new Error('Add your API key in AI settings first')
@@ -211,25 +220,41 @@ async function plan(req: PlanRequest): Promise<{ text: string; steps: PlannedSte
   const messages: WireMessage[] = [{ role: 'system', content: req.system }, ...req.messages]
   const steps: PlannedStep[] = []
   let text = ''
+  let rounds = 0
+  let finish = ''
 
-  for (let round = 0; round < 4; round++) {
+  // Some models plan one step per round. Allow enough rounds for a real plan,
+  // and nudge them (below) to send the rest in one go.
+  const MAX_ROUNDS = 12
+  let truncated = false
+  for (let round = 0; round < MAX_ROUNDS; round++) {
     const res = (await callWithRetry(s, key, '/chat/completions', {
       model: s.model,
       messages,
       tools,
       tool_choice: 'auto',
       temperature: 0.2,
-      max_tokens: 1200
+      // Reasoning models spend tokens "thinking" before they answer, and that
+      // counts toward this limit. Too low and long plans get cut off.
+      max_tokens: 2500,
+      ...(s.provider !== 'custom' ? { parallel_tool_calls: true } : {}),
+      ...reasoningOptions(s.model)
     })) as Completion
-    const msg = res.choices?.[0]?.message
+    const choice = res.choices?.[0]
+    rounds++
+    finish = choice?.finish_reason ?? ''
+    const msg = choice?.message
     if (!msg) throw new Error('The AI sent an empty answer')
     const calls = msg.tool_calls ?? []
+    if (choice?.finish_reason === 'length' && calls.length === 0) {
+      throw new Error('The AI ran out of room before finishing its plan. Try a shorter request.')
+    }
     if (calls.length === 0) {
       text = msg.content ?? ''
       break
     }
     messages.push({ role: 'assistant', content: msg.content ?? '', tool_calls: calls })
-    for (const call of calls) {
+    for (const [i, call] of calls.entries()) {
       let input: Record<string, unknown>
       let result: Record<string, unknown>
       try {
@@ -247,10 +272,16 @@ async function plan(req: PlanRequest): Promise<{ text: string; steps: PlannedSte
       } catch {
         result = { error: 'Arguments were not valid JSON. Try again.' }
       }
+      if (i === calls.length - 1) {
+        result.note =
+          "Planned, not run. If the plan isn't finished, send ALL the remaining steps in your next reply. If it is finished, reply with a short summary and no tool calls."
+      }
       messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) })
     }
+    if (round === MAX_ROUNDS - 1) truncated = true
   }
-  return { text: text.trim(), steps }
+  if (truncated) finish = 'cut-off'
+  return { text: text.trim(), steps, rounds, finish }
 }
 
 // ───────────── IPC ─────────────

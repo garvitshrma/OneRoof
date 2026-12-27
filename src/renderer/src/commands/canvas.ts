@@ -26,7 +26,8 @@ const EDITABLE: Partial<Record<BlockType, Record<string, z.ZodType>>> = {
   github: {
     repoName: z.string().max(100),
     description: z.string().max(350),
-    visibility: z.enum(['private', 'public'])
+    visibility: z.enum(['private', 'public']),
+    commitMessage: z.string().max(500)
   },
   vercel: { projectName: z.string().max(100) }
 }

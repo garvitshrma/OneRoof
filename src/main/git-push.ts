@@ -14,6 +14,7 @@ export type PushRequest = {
   repoName: string
   description?: string
   visibility: 'private' | 'public'
+  message?: string // commit message; a default is used if empty
 }
 
 export type PushResult = {
@@ -25,6 +26,18 @@ export type PushResult = {
 }
 
 type Report = (message: string) => void
+
+// Commit messages come from the user or the AI: trim, cap, and drop control characters
+/* eslint-disable no-control-regex */
+function cleanMessage(message?: string): string | null {
+  if (typeof message !== 'string') return null
+  const clean = message
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 500)
+  return clean || null
+}
+/* eslint-enable no-control-regex */
 
 // GitHub's rules for repo names (letters, numbers, . _ -)
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/
@@ -170,7 +183,9 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
     await git.commit({
       fs,
       dir,
-      message: hasCommits ? 'Update from oneroof' : 'Initial commit from oneroof',
+      message:
+        cleanMessage(req.message) ??
+        (hasCommits ? 'Update from oneroof' : 'Initial commit from oneroof'),
       author: {
         name: user.name || owner,
         email: `${user.id}+${owner}@users.noreply.github.com`

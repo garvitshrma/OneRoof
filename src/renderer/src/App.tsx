@@ -160,6 +160,9 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   useEffect(() => {
     if (import.meta.env.DEV) {
       ;(window as unknown as Record<string, unknown>).oneroofCommands = cmd
+      void import('./ai/evals').then((evals) => {
+        ;(window as unknown as Record<string, unknown>).oneroofEvals = evals
+      })
     }
   }, [])
 

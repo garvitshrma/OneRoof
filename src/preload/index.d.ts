@@ -18,6 +18,7 @@ type PushRequest = {
   repoName: string
   description?: string
   visibility: 'private' | 'public'
+  message?: string
 }
 
 type PushResult = {
@@ -87,6 +88,8 @@ declare global {
         }) => Promise<{
           text: string
           steps: Array<{ name: string; input: Record<string, unknown> }>
+          rounds: number
+          finish: string
         }>
       }
       secrets: {

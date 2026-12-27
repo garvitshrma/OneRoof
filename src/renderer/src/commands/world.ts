@@ -88,12 +88,18 @@ export const githubPush = defineCommand({
   name: 'github.push',
   kind: 'world',
   summary:
-    "Push the connected Code block's folder to GitHub (creates the repo the first time). Needs a repoName on the block.",
-  input: z.object({ blockId }),
+    "Push the connected Code block's folder to GitHub (creates the repo the first time). Needs a repoName on the block. Optionally give a short commit message saying what changed.",
+  input: z.object({ blockId, message: z.string().max(500).optional() }),
   describe: (i) => `Push to GitHub (${i.blockId})`,
   run: async (i, ctx) => {
     const gh = block(ctx, i.blockId, 'github')
-    const data = gh.data as { repoName?: string; description?: string; visibility?: string }
+    const data = gh.data as {
+      repoName?: string
+      description?: string
+      visibility?: string
+      commitMessage?: string
+    }
+    const message = (i.message ?? data.commitMessage ?? '').trim() || undefined
     const code = upstream(ctx, gh.id, 'code')
     const folderPath = (code?.node.data as { folderPath?: string } | undefined)?.folderPath
     if (!code) throw new Error('Connect a Code block to this GitHub block first')
@@ -106,14 +112,25 @@ export const githubPush = defineCommand({
         folderPath,
         repoName: data.repoName!,
         description: data.description,
-        visibility: data.visibility === 'public' ? 'public' : 'private'
+        visibility: data.visibility === 'public' ? 'public' : 'private',
+        message
       })
     )
-    patchData(ctx, gh.id, { repoUrl: result.repoUrl, repoFullName: result.fullName })
+    // The message was for this push only: clear the box
+    patchData(ctx, gh.id, {
+      repoUrl: result.repoUrl,
+      repoFullName: result.fullName,
+      commitMessage: ''
+    })
     patchData(ctx, code.node.id, { isGitRepo: true })
     setLine(ctx, code.edgeId, 'edge--live')
     const n = result.filesChanged
-    done(gh.id, n > 0 ? `Pushed ${n} file${n === 1 ? '' : 's'}` : 'Already up to date')
+    done(
+      gh.id,
+      n > 0
+        ? `Pushed ${n} file${n === 1 ? '' : 's'}${message ? `: "${message.split('\n')[0]}"` : ''}`
+        : 'Already up to date'
+    )
 
     // Make sure Vercel actually deploys THIS commit
     for (const v of downstream(ctx, gh.id, 'vercel')) {

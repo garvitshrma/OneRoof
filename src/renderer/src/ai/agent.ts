@@ -73,6 +73,7 @@ function systemPrompt(nodes: Node[], edges: Edge[]): string {
   return `You are the assistant inside oneroof, a desktop app where blocks on a canvas do real work.
 Blocks: code (a project folder on this computer), github (pushes that folder to a repo), vercel (deploys the repo), secrets (.env keys, synced to Vercel).
 Allowed lines: code -> github, code -> secrets, github -> vercel, secrets -> vercel.
+The standard wiring for a project is all four: code -> github -> vercel, and code -> secrets -> vercel.
 
 You act ONLY by calling the tools. Calling a tool does not run it: you are writing a plan that the user will see on the canvas and approve. Call ALL the tools for the plan in one reply.
 
@@ -80,11 +81,20 @@ Rules:
 - Make the smallest plan that does what the user asked. Reuse blocks and lines that already exist; don't redo finished work.
 - When you add a block, give it an id like "github-2" that is not on the canvas yet, and use that id in later steps.
 - A new code block has no folder. Only the user can choose it, so say so in your reply.
+- If the user wants something online, on GitHub or deployed, the plan must END with the github.push and/or vercel.deploy steps. Creating blocks is not enough.
 - github.push needs a repoName on the github block (set it with canvas.setField). vercel.deploy needs a projectName on the vercel block and a github block that has been pushed (or is pushed earlier in your plan).
 - Never invent secret values. Use secrets.set only with a value the user typed in this chat.
 - Signing in to GitHub or Vercel happens inside the blocks; you can't do it for the user.
 - If the request is unclear or not possible with these tools, call no tools: ask one short question or explain.
+- Use the exact block ids from the canvas below. Lines are directional: always from the left block to the right one (code -> github, never github -> code).
 - Finish with one or two plain sentences saying what the plan does. No markdown headings.
+
+Example. Canvas has code-1 (with a folder) and nothing else. User: "put this on github and deploy it".
+Tool calls, in one reply:
+canvas.addBlock {type:"github", id:"github-1"}; canvas.connect {from:"code-1", to:"github-1"};
+canvas.setField {blockId:"github-1", field:"repoName", value:"<folder name>"}; github.push {blockId:"github-1"};
+canvas.addBlock {type:"vercel", id:"vercel-1"}; canvas.connect {from:"github-1", to:"vercel-1"};
+canvas.setField {blockId:"vercel-1", field:"projectName", value:"<folder name, lowercase>"}; vercel.deploy {blockId:"vercel-1"}
 
 Current canvas:
 ${describeCanvas(nodes, edges)}`
@@ -175,6 +185,188 @@ function toSteps(raw: Array<{ name: string; input: Record<string, unknown> }>): 
   })
 }
 
+// ───────────── Dry run: try the plan on an invisible copy of the canvas ─────────────
+
+type Ctx = Parameters<CommandDef['run']>[1]
+
+// Catches impossible steps BEFORE you see the plan: missing blocks, wrong
+// lines, a push with no folder... Steps that are already done get dropped.
+export async function dryRun(steps: Step[], nodes: Node[], edges: Edge[]): Promise<Step[]> {
+  let ns = nodes.map((n) => ({ ...n, data: { ...n.data } }))
+  let es = [...edges]
+  const ctx: Ctx = {
+    getNodes: () => ns,
+    getEdges: () => es,
+    setNodes: (u) => void (ns = u(ns)),
+    setEdges: (u) => void (es = u(es))
+  }
+  const pushed = new Set(
+    ns
+      .filter((n) => n.type === 'github' && (n.data as { repoFullName?: string }).repoFullName)
+      .map((n) => n.id)
+  )
+  const block = (id: unknown): Node | undefined => ns.find((n) => n.id === id)
+  const feeder = (id: string, type: string): Node | undefined => {
+    const e = es.find((x) => x.target === id && block(x.source)?.type === type)
+    return e ? block(e.source) : undefined
+  }
+  const worldCheck = (s: Step): string | null => {
+    const b = block(s.input.blockId)
+    if (!b) return `There is no block "${String(s.input.blockId)}"`
+    const d = b.data as Record<string, unknown>
+    switch (s.name) {
+      case 'github.push': {
+        if (b.type !== 'github') return `${b.id} is not a GitHub block`
+        const code = feeder(b.id, 'code')
+        if (!code) return `${b.id} needs a Code block connected to it`
+        if (!(code.data as { folderPath?: string }).folderPath)
+          return `${code.id} has no folder yet. The user must choose one first.`
+        if (!d.repoName) return `${b.id} needs a repoName (use canvas.setField first)`
+        pushed.add(b.id)
+        return null
+      }
+      case 'vercel.deploy': {
+        if (b.type !== 'vercel') return `${b.id} is not a Vercel block`
+        const gh = feeder(b.id, 'github')
+        if (!gh) return `${b.id} needs a GitHub block connected to it`
+        if (!pushed.has(gh.id)) return `${gh.id} must be pushed before deploying`
+        if (!d.projectName) return `${b.id} needs a projectName (use canvas.setField first)`
+        return null
+      }
+      default: {
+        if (b.type !== 'secrets') return `${b.id} is not a Secrets block`
+        if (s.name !== 'secrets.remove' || s.input.local !== false) {
+          if (!feeder(b.id, 'code')) return `${b.id} needs a Code block connected to it`
+        }
+        if (
+          s.name === 'secrets.sync' &&
+          !es.some((x) => x.source === b.id && block(x.target)?.type === 'vercel')
+        )
+          return `${b.id} needs a line to a deployed Vercel block`
+        return null
+      }
+    }
+  }
+
+  const out: Step[] = []
+  for (const s of steps) {
+    if (s.status === 'error') {
+      out.push(s)
+      continue
+    }
+    try {
+      if (s.kind === 'world') {
+        const problem = worldCheck(s)
+        if (problem) throw new Error(problem)
+      } else {
+        if (
+          s.name === 'canvas.connect' &&
+          es.some((x) => x.source === s.input.from && x.target === s.input.to)
+        ) {
+          continue // already connected: nothing to do
+        }
+        const def = (cmd.commands as Record<string, CommandDef>)[s.name]
+        await def.run(def.input.parse(s.input), ctx)
+      }
+      out.push(s)
+    } catch (err) {
+      out.push({ ...s, status: 'error', error: cmd.cleanError(err) })
+    }
+  }
+  return out
+}
+
+// ───────────── Completeness: did the plan do what was asked? ─────────────
+
+// Models sometimes just stop halfway. These checks catch an unfinished plan
+// so the repair round can ask for the rest.
+export function planGaps(message: string, steps: Step[], edges: Edge[]): string[] {
+  const gaps: string[] = []
+  const has = (name: string): boolean => steps.some((s) => s.name === name)
+
+  // Every new block (except Code) needs a line coming into it
+  for (const s of steps) {
+    if (s.name !== 'canvas.addBlock' || s.input.type === 'code') continue
+    const id = String(s.input.id)
+    const fed =
+      edges.some((e) => e.target === id) ||
+      steps.some((t) => t.name === 'canvas.connect' && t.input.to === id)
+    if (!fed) gaps.push(`${id} was added but nothing connects to it`)
+  }
+
+  // What the user asked for must actually happen
+  const wantsDeploy = /\b(deploy|go live|online|host it|publish)\b/i.test(message)
+  const wantsPush = /\b(push|upload|(put|get) .{0,30}on github)\b/i.test(message)
+  if (wantsDeploy && !has('vercel.deploy')) {
+    gaps.push('The user asked to deploy, but the plan has no vercel.deploy step at the end')
+  }
+  const addsGithub = steps.some((s) => s.name === 'canvas.addBlock' && s.input.type === 'github')
+  if ((wantsPush || wantsDeploy) && addsGithub && !has('github.push')) {
+    gaps.push('The plan adds a GitHub block but never runs github.push')
+  }
+  return gaps
+}
+
+// ───────────── Planning (shared by the chat and the evals) ─────────────
+
+type Turn = { role: 'user' | 'assistant'; content: string }
+
+export async function planFor(
+  message: string,
+  nodes: Node[],
+  edges: Edge[],
+  past: Turn[] = []
+): Promise<{ text: string; steps: Step[]; repaired: boolean; debug: string }> {
+  let debug = ''
+  type Attempt = { text: string; steps: Step[]; cutOff: boolean }
+  const ask = async (messages: Turn[]): Promise<Attempt> => {
+    const result = await window.oneroof.ai.plan({
+      system: systemPrompt(nodes, edges),
+      messages,
+      tools: cmd.describeCommands(),
+      takenIds: nodes.map((n) => n.id)
+    })
+    debug += `${debug ? ' → ' : ''}${result.rounds} round(s), stopped: ${result.finish || '?'}`
+    layout(result.steps, nodes)
+    return {
+      text: result.text,
+      steps: await dryRun(toSteps(result.steps), nodes, edges),
+      cutOff: result.finish === 'cut-off'
+    }
+  }
+
+  // A cut-off plan is a reported problem, never silently accepted
+  const issuesOf = ({ steps, cutOff }: Attempt): string[] => [
+    ...(cutOff
+      ? ['The plan was cut off before it finished. Send the whole plan in fewer replies.']
+      : []),
+    ...steps.filter((s) => s.status === 'error').map((s) => `${s.label}: ${s.error}`),
+    ...planGaps(message, steps, edges)
+  ]
+
+  const first = [...past, { role: 'user' as const, content: message }]
+  const plan = await ask(first)
+  const issues = issuesOf(plan)
+  if (issues.length === 0) return { text: plan.text, steps: plan.steps, repaired: false, debug }
+
+  // Self-repair: tell the AI exactly what's wrong or missing, and let it fix the plan once
+  const problems = issues.map((i) => `- ${i}`).join('\n')
+  const fixed = await ask([
+    ...first,
+    {
+      role: 'assistant',
+      content: `${plan.text}\nPlanned steps:\n${plan.steps.map((s) => `- ${s.name} ${JSON.stringify(s.input)}`).join('\n')}`
+    },
+    {
+      role: 'user',
+      content: `oneroof checked the plan and found these problems:\n${problems}\nSend the complete corrected plan (all steps again, as tool calls). If something needs the user first (like choosing a folder), leave that out and tell them.`
+    }
+  ])
+  // Keep whichever attempt has fewer problems
+  const best = issuesOf(fixed).length <= issues.length ? fixed : plan
+  return { text: best.text, steps: best.steps, repaired: best === fixed, debug }
+}
+
 // ───────────── Talking ─────────────
 
 export async function send(text: string, nodes: Node[], edges: Edge[]): Promise<void> {
@@ -184,15 +376,8 @@ export async function send(text: string, nodes: Node[], edges: Edge[]): Promise<
   addItem({ role: 'user', text: message })
   useAi.setState({ thinking: true })
   try {
-    const result = await window.oneroof.ai.plan({
-      system: systemPrompt(nodes, edges),
-      messages: [...past, { role: 'user', content: message }],
-      tools: cmd.describeCommands(),
-      takenIds: nodes.map((n) => n.id)
-    })
-    layout(result.steps, nodes)
-    const steps = toSteps(result.steps)
-    const reply = result.text || (steps.length ? 'Here is the plan.' : "I couldn't make a plan.")
+    const { text: replyText, steps } = await planFor(message, nodes, edges, past)
+    const reply = replyText || (steps.length ? 'Here is the plan.' : 'Nothing to do here.')
     if (steps.length === 0) {
       addItem({ role: 'assistant', text: reply })
       return

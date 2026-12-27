@@ -18,6 +18,7 @@ type GithubNodeData = {
   visibility?: 'private' | 'public'
   repoUrl?: string
   repoFullName?: string
+  commitMessage?: string
 }
 type GithubNodeType = Node<GithubNodeData, 'github'>
 
@@ -186,6 +187,27 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
               <a className="repo-link" href={data.repoUrl} target="_blank" rel="noreferrer">
                 {data.repoFullName}
               </a>
+            )}
+
+            {data.repoUrl && push?.status !== 'running' && !missing && (
+              <label className="field">
+                <span className="field-label">Commit message</span>
+                <textarea
+                  className="nodrag commit-input"
+                  rows={2}
+                  placeholder="What changed? (optional)"
+                  value={data.commitMessage ?? ''}
+                  maxLength={500}
+                  onChange={(e) => updateNodeData(id, { commitMessage: e.target.value })}
+                  onKeyDown={(e) => {
+                    // Ctrl+Enter pushes, like committing in an editor
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault()
+                      pushCode()
+                    }
+                  }}
+                />
+              </label>
             )}
 
             {push?.status === 'running' ? (
