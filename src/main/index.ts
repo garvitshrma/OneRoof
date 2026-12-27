@@ -10,6 +10,7 @@ import { registerSecretsIpc } from './secrets'
 import { registerAiIpc } from './ai'
 import { registerRenderIpc } from './render'
 import { registerWiringIpc } from './wiring'
+import { registerScanIpc } from './scan'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
@@ -77,6 +78,7 @@ app.whenReady().then(() => {
   registerAiIpc()
   registerRenderIpc()
   registerWiringIpc()
+  registerScanIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

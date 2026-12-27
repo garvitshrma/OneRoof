@@ -27,6 +27,8 @@ import { BlockBoundary } from './components/BlockBoundary'
 import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import Logo from './components/Logo'
+import SetupWizard, { type SetupStart } from './components/SetupWizard'
+import PutOnline from './components/PutOnline'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
 import ActivityPanel from './components/panels/ActivityPanel'
 import ProjectsPanel from './components/panels/ProjectsPanel'
@@ -115,8 +117,27 @@ export default function App(): React.JSX.Element {
   )
 }
 
+const SETUP_DONE = 'oneroof.setupDone'
+const setupDone = (): boolean => {
+  try {
+    return localStorage.getItem(SETUP_DONE) === '1'
+  } catch {
+    return true
+  }
+}
+
 function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const hasSaved = !!saved && saved.nodes.length > 0
+  // First run (nobody has picked a folder yet): open the setup
+  const [setup, setSetup] = useState<SetupStart | null>(() =>
+    !setupDone() &&
+    !((saved?.nodes ?? []) as Node[]).some(
+      (n) => n.type === 'code' && (n.data as { folderPath?: string }).folderPath
+    )
+      ? 'welcome'
+      : null
+  )
+  const [putSignal, setPutSignal] = useState(0)
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
     hasSaved ? (saved.nodes as Node[]) : initialNodes
   )
@@ -176,7 +197,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
 
   // Add-block menu: from the toolbar button (block goes in the middle of the
   // view) or from a right-click (block goes where you clicked)
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, fitView } = useReactFlow()
   const [menu, setMenu] = useState<{ x: number; y: number; at?: XYPosition } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const onPaneContextMenu = useCallback(
@@ -319,6 +340,24 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
   const [panel, setPanel] = useState<PanelId | null>(null)
+
+  const closeSetup = useCallback(() => {
+    try {
+      localStorage.setItem(SETUP_DONE, '1')
+    } catch {
+      // storage unavailable: the setup may show again next time, that's fine
+    }
+    setSetup(null)
+  }, [])
+  const onBuilt = useCallback(() => {
+    closeSetup()
+    setPanel(null)
+    // Let React draw the new blocks, then bring them into view
+    setTimeout(() => {
+      void fitView({ padding: 0.25, maxZoom: 1, duration: 450 })
+      setPutSignal((n) => n + 1)
+    }, 60)
+  }, [closeSetup, fitView])
   const viewMiddle = useCallback(() => {
     const m = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     return { x: m.x - 500, y: m.y - 200 }
@@ -359,7 +398,11 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         </ReactFlow>
 
         {panel === 'projects' && (
-          <ProjectsPanel onClose={() => setPanel(null)} blockCount={nodes.length} />
+          <ProjectsPanel
+            onClose={() => setPanel(null)}
+            blockCount={nodes.length}
+            onPutFolderOnline={() => setSetup('folder')}
+          />
         )}
         {panel === 'activity' && <ActivityPanel onClose={() => setPanel(null)} />}
         {panel === 'templates' && (
@@ -376,9 +419,16 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           <div className="empty-hint">
             <Logo size={52} />
             <h2>Nothing here yet</h2>
-            <p>Right-click anywhere, press Add block, or pick a template to get started.</p>
+            <p>Pick a folder and oneroof lays out everything it needs to go online.</p>
+            <button className="btn btn--primary" onClick={() => setSetup('folder')}>
+              Put a folder online
+            </button>
+            <span className="empty-alt">or right-click anywhere to add blocks yourself</span>
           </div>
         )}
+        <BlockBoundary name="Put it online">
+          <PutOnline nodes={nodes} edges={edges} openSignal={putSignal} />
+        </BlockBoundary>
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
             {toast.text}
@@ -391,6 +441,11 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         <AiDock nodes={nodes} edges={edges} />
       </BlockBoundary>
 
+      {setup && (
+        <BlockBoundary name="Setup">
+          <SetupWizard start={setup} onClose={closeSetup} onBuilt={onBuilt} />
+        </BlockBoundary>
+      )}
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
     </div>
   )

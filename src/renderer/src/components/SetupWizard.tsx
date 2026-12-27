@@ -1,0 +1,427 @@
+import { useEffect, useState } from 'react'
+import Logo from './Logo'
+import { BlockIcon } from '../nodes/icons'
+import { cleanError } from '../commands'
+import { buildProjectCanvas, describePlan, type ProjectScan } from '../setup/smartCanvas'
+
+// First run: connect your accounts once, pick a folder, get a ready canvas.
+// Also opened later (at the folder step) to put another folder online.
+
+export type SetupStart = 'welcome' | 'folder'
+type Step = 'welcome' | 'accounts' | 'folder'
+
+type Account = {
+  state: 'checking' | 'out' | 'busy' | 'in'
+  who?: string
+  note?: string
+  error?: string
+}
+
+export default function SetupWizard({
+  start,
+  onClose,
+  onBuilt
+}: {
+  start: SetupStart
+  onClose: () => void
+  onBuilt: (codeId: string) => void
+}): React.JSX.Element {
+  const [step, setStep] = useState<Step>(start)
+  const [github, setGithub] = useState<Account>({ state: 'checking' })
+  const [vercel, setVercel] = useState<Account>({ state: 'checking' })
+  const [render, setRender] = useState<Account>({ state: 'checking' })
+
+  useEffect(() => {
+    window.oneroof.github
+      .getUser()
+      .then((u) => setGithub(u ? { state: 'in', who: u.login } : { state: 'out' }))
+      .catch(() => setGithub({ state: 'out' }))
+    window.oneroof.vercel
+      .getUser()
+      .then((u) => setVercel(u ? { state: 'in', who: u.username } : { state: 'out' }))
+      .catch(() => setVercel({ state: 'out' }))
+    window.oneroof.render
+      .getUser()
+      .then((u) => setRender(u ? { state: 'in', who: u.name } : { state: 'out' }))
+      .catch(() => setRender({ state: 'out' }))
+  }, [])
+
+  // Esc closes, like any dialog
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const steps: Step[] = start === 'welcome' ? ['welcome', 'accounts', 'folder'] : ['folder']
+
+  return (
+    <div className="setup-backdrop" role="dialog" aria-modal="true" aria-label="Set up oneroof">
+      <div className="setup">
+        <header className="setup-head">
+          {steps.length > 1 && (
+            <ol className="setup-dots" aria-label="Progress">
+              {steps.map((s) => (
+                <li key={s} className={s === step ? 'is-on' : ''} />
+              ))}
+            </ol>
+          )}
+          <button className="setup-skip" onClick={onClose}>
+            {step === 'welcome' ? 'Skip setup' : 'Close'}
+          </button>
+        </header>
+
+        {step === 'welcome' && (
+          <section className="setup-body setup-welcome">
+            <Logo size={64} />
+            <h1>Let&apos;s put your project online</h1>
+            <p>
+              Connect your accounts once, then pick a folder. oneroof lays out everything it needs
+              and puts it online with one button. About two minutes.
+            </p>
+            <button className="btn btn--primary setup-main" onClick={() => setStep('accounts')}>
+              Get started
+            </button>
+          </section>
+        )}
+
+        {step === 'accounts' && (
+          <section className="setup-body">
+            <h1>Connect your accounts</h1>
+            <p className="setup-lede">
+              oneroof works with your own accounts, so everything stays yours. You only do this
+              once.
+            </p>
+            <div className="setup-accounts">
+              <GithubRow state={github} setState={setGithub} />
+              <VercelRow state={vercel} setState={setVercel} />
+              <RenderRow state={render} setState={setRender} />
+            </div>
+            <footer className="setup-foot">
+              <span className="setup-foot-note">
+                {github.state === 'in'
+                  ? 'You can connect the others later, from their blocks.'
+                  : 'GitHub is needed: it keeps the copy of your code that goes online.'}
+              </span>
+              <button
+                className="btn btn--primary"
+                disabled={github.state !== 'in'}
+                onClick={() => setStep('folder')}
+              >
+                Continue
+              </button>
+            </footer>
+          </section>
+        )}
+
+        {step === 'folder' && (
+          <FolderStep
+            vercelIn={vercel.state === 'in'}
+            renderIn={render.state === 'in'}
+            onBuilt={onBuilt}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Row({
+  type,
+  name,
+  what,
+  state,
+  children
+}: {
+  type: string
+  name: string
+  what: string
+  state: Account
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className={`setup-account${state.state === 'in' ? ' is-in' : ''}`}>
+      <BlockIcon type={type} size={38} />
+      <div className="setup-account-text">
+        <strong>{name}</strong>
+        <span>{state.state === 'in' ? `Connected as ${state.who}` : what}</span>
+        {state.note && state.state === 'busy' && <span className="setup-note">{state.note}</span>}
+        {state.error && <span className="setup-error">{state.error}</span>}
+      </div>
+      <div className="setup-account-action">
+        {state.state === 'in' ? (
+          <span className="setup-check" aria-label="Connected">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path
+                d="m3 7.4 2.6 2.6L11 4.4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  )
+}
+
+type RowProps = { state: Account; setState: (a: Account) => void }
+
+function GithubRow({ state, setState }: RowProps): React.JSX.Element {
+  const [code, setCode] = useState<string | null>(null)
+  async function connect(): Promise<void> {
+    try {
+      setState({ state: 'busy', note: 'Opening GitHub…' })
+      const { userCode } = await window.oneroof.github.startSignIn()
+      setCode(userCode)
+      setState({ state: 'busy', note: 'Paste the code in the GitHub window. It’s already copied.' })
+      const user = await window.oneroof.github.finishSignIn()
+      setCode(null)
+      setState(
+        user
+          ? { state: 'in', who: user.login }
+          : { state: 'out', error: 'Could not read your GitHub profile' }
+      )
+    } catch (err) {
+      setCode(null)
+      setState({ state: 'out', error: cleanError(err, 'GitHub sign-in did not finish') })
+    }
+  }
+  return (
+    <Row type="github" name="GitHub" what="Keeps a safe copy of your code" state={state}>
+      {state.state === 'busy' ? (
+        <div className="setup-busy">
+          {code && <span className="device-code setup-code">{code}</span>}
+          <button className="btn-link" onClick={() => window.oneroof.github.cancelSignIn()}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          className="btn btn--secondary"
+          disabled={state.state === 'checking'}
+          onClick={connect}
+        >
+          Connect
+        </button>
+      )}
+    </Row>
+  )
+}
+
+function VercelRow({ state, setState }: RowProps): React.JSX.Element {
+  async function connect(): Promise<void> {
+    try {
+      setState({ state: 'busy', note: 'Approve oneroof in the Vercel window.' })
+      await window.oneroof.vercel.startSignIn()
+      const user = await window.oneroof.vercel.finishSignIn()
+      setState(
+        user
+          ? { state: 'in', who: user.username }
+          : { state: 'out', error: 'Could not read your Vercel account' }
+      )
+    } catch (err) {
+      setState({ state: 'out', error: cleanError(err, 'Vercel sign-in did not finish') })
+    }
+  }
+  return (
+    <Row type="vercel" name="Vercel" what="Puts websites online" state={state}>
+      {state.state === 'busy' ? (
+        <button className="btn-link" onClick={() => window.oneroof.vercel.cancelSignIn()}>
+          Cancel
+        </button>
+      ) : (
+        <button
+          className="btn btn--secondary"
+          disabled={state.state === 'checking'}
+          onClick={connect}
+        >
+          Connect
+        </button>
+      )}
+    </Row>
+  )
+}
+
+function RenderRow({ state, setState }: RowProps): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [key, setKey] = useState('')
+  async function save(): Promise<void> {
+    try {
+      setState({ state: 'busy', note: 'Checking the key…' })
+      const user = await window.oneroof.render.setKey(key.trim())
+      setKey('')
+      setOpen(false)
+      setState({ state: 'in', who: user.name })
+    } catch (err) {
+      setState({ state: 'out', error: cleanError(err, "Render didn't accept that key") })
+    }
+  }
+  return (
+    <>
+      <Row type="render" name="Render" what="Runs backends, free plan (optional)" state={state}>
+        {!open && (
+          <button
+            className="btn btn--secondary"
+            disabled={state.state === 'checking'}
+            onClick={() => setOpen(true)}
+          >
+            Connect
+          </button>
+        )}
+      </Row>
+      {open && state.state !== 'in' && (
+        <div className="setup-render-key">
+          <p>
+            Render signs in with an API key.{' '}
+            <button className="btn-link" onClick={() => window.oneroof.render.openKeys()}>
+              Create one in Render
+            </button>
+            , then paste it here. It&apos;s stored encrypted on this computer.
+          </p>
+          <div className="setup-render-row">
+            <input
+              type="password"
+              placeholder="rnd_…"
+              value={key}
+              autoFocus
+              onChange={(e) => setKey(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && key.trim() && save()}
+            />
+            <button
+              className="btn btn--secondary"
+              disabled={!key.trim() || state.state === 'busy'}
+              onClick={save}
+            >
+              Save key
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function FolderStep({
+  vercelIn,
+  renderIn,
+  onBuilt
+}: {
+  vercelIn: boolean
+  renderIn: boolean
+  onBuilt: (codeId: string) => void
+}): React.JSX.Element {
+  const [folder, setFolder] = useState<string | null>(null)
+  const [scan, setScan] = useState<ProjectScan | null>(null)
+  const [busy, setBusy] = useState<'scan' | 'build' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function choose(): Promise<void> {
+    setError(null)
+    const picked = await window.oneroof.pickFolder()
+    if (!picked) return
+    setFolder(picked.folderPath)
+    setScan(null)
+    setBusy('scan')
+    try {
+      setScan(await window.oneroof.project.scan(picked.folderPath))
+    } catch (err) {
+      setError(cleanError(err, "Couldn't look inside that folder"))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function build(): Promise<void> {
+    if (!folder || !scan) return
+    setBusy('build')
+    setError(null)
+    try {
+      onBuilt(await buildProjectCanvas(folder, scan))
+    } catch (err) {
+      setError(cleanError(err, "Couldn't set up the canvas"))
+      setBusy(null)
+    }
+  }
+
+  const website = scan && (!!scan.website || !scan.backend)
+  const heads: string[] = []
+  if (scan?.websiteElsewhere && !scan.website) {
+    heads.push(
+      `There's a website in ${scan.websiteElsewhere}/. oneroof puts websites online from the top of the folder for now, so pick ${scan.websiteElsewhere}/ itself if that's what you want online.`
+    )
+  }
+  if (website && !vercelIn)
+    heads.push('Connect Vercel (from its block) before putting the website online.')
+  if (scan?.backend && !renderIn)
+    heads.push('Connect Render (from its block) before starting the backend.')
+
+  return (
+    <section className="setup-body">
+      <h1>Which folder do you want to put online?</h1>
+      <p className="setup-lede">
+        Pick the folder your project lives in, the one your editor or AI tool has open.
+      </p>
+
+      <button
+        className={`setup-folder${folder ? ' has-folder' : ''}`}
+        onClick={choose}
+        disabled={!!busy}
+      >
+        <BlockIcon type="code" size={40} />
+        <span className="setup-folder-text">
+          <strong>
+            {scan?.name ?? (folder ? folder.split(/[\\/]/).pop() : 'Choose a folder')}
+          </strong>
+          <span>{folder ?? 'Opens your folder picker'}</span>
+        </span>
+        <span className="setup-folder-change">{folder ? 'Change' : 'Browse'}</span>
+      </button>
+
+      {busy === 'scan' && <p className="setup-scanning">Looking inside…</p>}
+
+      {scan && (
+        <div className="setup-found">
+          <h2>Here&apos;s what oneroof will set up</h2>
+          <ul>
+            {describePlan(scan).map((line) => (
+              <li key={line}>
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <path
+                    d="m3 7.4 2.6 2.6L11 4.4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {line}
+              </li>
+            ))}
+          </ul>
+          {heads.map((h) => (
+            <p key={h} className="setup-heads-up">
+              {h}
+            </p>
+          ))}
+        </div>
+      )}
+      {error && <p className="setup-error">{error}</p>}
+
+      <footer className="setup-foot">
+        <span className="setup-foot-note">Nothing goes online until you press Put it online.</span>
+        <button className="btn btn--primary" disabled={!scan || !!busy} onClick={build}>
+          {busy === 'build' ? 'Setting up…' : 'Set up my canvas'}
+        </button>
+      </footer>
+    </section>
+  )
+}

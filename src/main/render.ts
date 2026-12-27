@@ -122,7 +122,7 @@ function blueprint(i: BlueprintInput): string {
 }
 
 // Guess the runtime and commands from the files in the backend folder
-function detect(folderPath: string): {
+export function detect(folderPath: string): {
   rootDir: string
   runtime: 'node' | 'python' | null
   buildCommand: string

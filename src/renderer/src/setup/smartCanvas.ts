@@ -1,0 +1,122 @@
+import type { Node, XYPosition } from '@xyflow/react'
+import * as cmd from '../commands'
+import { getCanvas } from '../commands/core'
+
+export type ProjectScan = Awaited<ReturnType<typeof window.oneroof.project.scan>>
+
+// Fields the app fills in by itself while running. A block holding nothing
+// else is still "untouched" and can be cleared away.
+const LIVE = new Set(['isGitRepo', 'folderMissing', 'needsRepick'])
+const untouched = (n: Node): boolean =>
+  Object.entries(n.data ?? {}).every(([k, v]) => LIVE.has(k) || v === '' || v == null)
+
+export const toRepoName = (name: string): string =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 90) || 'my-app'
+
+// What oneroof will put on the canvas for this folder, in plain words
+export function describePlan(scan: ProjectScan): string[] {
+  const lines = ['Your code, saved to a private GitHub repo']
+  if (scan.website) lines.push(`Your ${scan.website.framework}, online with Vercel`)
+  if (scan.backend) {
+    const where = scan.backend.rootDir ? ` from ${scan.backend.rootDir}/` : ''
+    lines.push(`Your ${scan.backend.framework} backend${where}, running free on Render`)
+  }
+  if (scan.website && scan.backend) lines.push('The website and backend connected to each other')
+  if (scan.keyCount > 0) {
+    lines.push(
+      `${scan.keyCount} private key${scan.keyCount === 1 ? '' : 's'} from your .env, sent where they're needed`
+    )
+  }
+  return lines
+}
+
+// Lay out the right blocks for a scanned folder, already filled in and joined.
+// One undo step. Returns the new Code block's id.
+export async function buildProjectCanvas(folderPath: string, scan: ProjectScan): Promise<string> {
+  const ctx = getCanvas()
+  // A website is assumed when nothing else was found: a folder of files can
+  // still go online as a static site
+  const website = !!scan.website || !scan.backend
+  const backend = !!scan.backend
+  const keys = scan.keyCount > 0
+  const repo = toRepoName(scan.name)
+
+  return cmd.grouped(`Set up ${scan.name}`, async () => {
+    // Clear blocks nobody has touched (like the starter blocks), keep real work
+    for (const n of ctx.getNodes().filter(untouched)) {
+      await cmd.run('canvas.removeBlock', { blockId: n.id })
+    }
+    const rest = ctx.getNodes()
+    const origin: XYPosition = rest.length
+      ? {
+          x: Math.max(...rest.map((n) => n.position.x)) + 460,
+          y: Math.min(...rest.map((n) => n.position.y))
+        }
+      : { x: 80, y: 80 }
+    const at = (dx: number, dy: number): XYPosition => ({ x: origin.x + dx, y: origin.y + dy })
+
+    // Top row: code → GitHub → website. Below: backend, keys under GitHub.
+    const code = await cmd.run('canvas.addBlock', {
+      type: 'code',
+      position: at(0, website ? 120 : 40)
+    })
+    await cmd.run('canvas.setFolder', { blockId: code.blockId, folderPath })
+
+    const gh = await cmd.run('canvas.addBlock', {
+      type: 'github',
+      position: at(380, website ? 80 : 0)
+    })
+    await cmd.run('canvas.connect', { from: code.blockId, to: gh.blockId })
+    await cmd.run('canvas.setField', { blockId: gh.blockId, field: 'repoName', value: repo })
+    await cmd.run('canvas.setField', { blockId: gh.blockId, field: 'visibility', value: 'private' })
+
+    let vercelId: string | null = null
+    if (website) {
+      const v = await cmd.run('canvas.addBlock', { type: 'vercel', position: at(780, 0) })
+      vercelId = v.blockId
+      await cmd.run('canvas.connect', { from: gh.blockId, to: v.blockId })
+      await cmd.run('canvas.setField', { blockId: v.blockId, field: 'projectName', value: repo })
+    }
+
+    let renderId: string | null = null
+    if (backend && scan.backend) {
+      const r = await cmd.run('canvas.addBlock', {
+        type: 'render',
+        position: website ? at(780, 380) : at(780, 0)
+      })
+      renderId = r.blockId
+      await cmd.run('canvas.connect', { from: gh.blockId, to: r.blockId })
+      const b = scan.backend
+      const fields: Record<string, string> = {
+        serviceName: `${repo.replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '') || 'app'}-api`.slice(
+          0,
+          60
+        ),
+        rootDir: b.rootDir,
+        runtime: b.runtime,
+        buildCommand: b.buildCommand,
+        startCommand: b.startCommand
+      }
+      for (const [field, value] of Object.entries(fields)) {
+        await cmd.run('canvas.setField', { blockId: r.blockId, field, value })
+      }
+      if (vercelId) await cmd.run('canvas.connect', { from: r.blockId, to: vercelId })
+    }
+
+    if (keys) {
+      const s = await cmd.run('canvas.addBlock', {
+        type: 'secrets',
+        position: at(380, website ? 460 : 380)
+      })
+      await cmd.run('canvas.connect', { from: code.blockId, to: s.blockId })
+      if (vercelId) await cmd.run('canvas.connect', { from: s.blockId, to: vercelId })
+      if (renderId) await cmd.run('canvas.connect', { from: s.blockId, to: renderId })
+    }
+    return code.blockId
+  })
+}

@@ -202,11 +202,44 @@ export const setField = defineCommand({
   }
 })
 
+// Point a Code block at a folder. Only folders the user already chose in the
+// system folder picker are accepted (main keeps that list), so neither a typo
+// nor the AI can reach any other folder on the computer.
+export const setFolder = defineCommand({
+  name: 'canvas.setFolder',
+  kind: 'canvas',
+  summary: 'Point a Code block at a folder the user has already chosen in oneroof.',
+  input: z.object({ blockId, folderPath: z.string().min(1) }),
+  describe: (i) => `Use the folder ${i.folderPath.split(/[\\/]/).pop()}`,
+  run: async (i, ctx) => {
+    const node = findBlock(ctx, i.blockId)
+    if (node.type !== 'code') throw new Error(`"${i.blockId}" is not a Code block`)
+    const info = await window.oneroof.folderInfo(i.folderPath)
+    if (!info.allowed) throw new Error('Choose this folder with the folder picker first')
+    const d = node.data as { folderPath?: string; projectName?: string }
+    const before = { folderPath: d.folderPath, projectName: d.projectName }
+    const after = {
+      folderPath: i.folderPath,
+      projectName: i.folderPath.split(/[\\/]/).filter(Boolean).pop() ?? i.folderPath,
+      isGitRepo: info.isGitRepo,
+      folderMissing: !info.exists,
+      needsRepick: false
+    }
+    const write = (patch: Record<string, unknown>) => (): void =>
+      ctx.setNodes((ns) =>
+        ns.map((n) => (n.id === node.id ? { ...n, data: { ...n.data, ...patch } } : n))
+      )
+    write(after)()
+    return { output: null, undo: write(before) }
+  }
+})
+
 export const canvasCommands = {
   'canvas.addBlock': addBlock,
   'canvas.removeBlock': removeBlock,
   'canvas.connect': connect,
   'canvas.disconnect': disconnect,
   'canvas.moveBlock': moveBlock,
-  'canvas.setField': setField
+  'canvas.setField': setField,
+  'canvas.setFolder': setFolder
 }

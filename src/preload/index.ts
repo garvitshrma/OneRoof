@@ -35,6 +35,9 @@ const api = {
     setVercelEnv: (projectId: string, key: string, backendUrl: string) =>
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
+  project: {
+    scan: (folderPath: string) => ipcRenderer.invoke('project:scan', folderPath)
+  },
   render: {
     getUser: () => ipcRenderer.invoke('render:get-user'),
     setKey: (key: string) => ipcRenderer.invoke('render:set-key', key),

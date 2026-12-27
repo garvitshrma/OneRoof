@@ -15,7 +15,7 @@ const PROXY_SOURCE = '/api/:path*'
 type Frontend = { mode: 'env' | 'proxy'; envKey: string | null; framework: string }
 
 // Which framework is the frontend? Decides the env var's public prefix.
-function detectFrontend(folderPath: string): Frontend {
+export function detectFrontend(folderPath: string): Frontend {
   const pkgFile = join(folderPath, 'package.json')
   if (!existsSync(pkgFile)) return { mode: 'proxy', envKey: null, framework: 'static site' }
   let deps: Record<string, string> = {}

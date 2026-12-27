@@ -67,6 +67,21 @@ type SecretsReport = {
   vercelError?: string
 }
 
+type ProjectScan = {
+  name: string
+  isGitRepo: boolean
+  website: { framework: string } | null
+  websiteElsewhere: string | null
+  backend: {
+    rootDir: string
+    runtime: 'node' | 'python'
+    buildCommand: string
+    startCommand: string
+    framework: string
+  } | null
+  keyCount: number
+}
+
 declare global {
   interface Window {
     electron: ElectronAPI
@@ -101,6 +116,9 @@ declare global {
           rounds: number
           finish: string
         }>
+      }
+      project: {
+        scan: (folderPath: string) => Promise<ProjectScan>
       }
       wiring: {
         detect: (folderPath: string) => Promise<{

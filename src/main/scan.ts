@@ -1,0 +1,156 @@
+import { ipcMain } from 'electron'
+import { existsSync, readFileSync } from 'fs'
+import { basename, join } from 'path'
+import { isPickedFolder } from './folders'
+import { detect as detectBackend } from './render'
+import { detectFrontend } from './wiring'
+
+// Look at a folder once and say what's in it, so oneroof can lay out the right
+// blocks by itself. Reads file names and package.json only. For .env files it
+// counts key NAMES; values never leave this function.
+
+export type ProjectScan = {
+  name: string
+  isGitRepo: boolean
+  // A website at the top of the folder (what Vercel deploys today)
+  website: { framework: string } | null
+  // A website found in a subfolder instead (not deployable from here yet)
+  websiteElsewhere: string | null
+  backend: {
+    rootDir: string
+    runtime: 'node' | 'python'
+    buildCommand: string
+    startCommand: string
+    framework: string
+  } | null
+  keyCount: number
+}
+
+const SERVER_DEPS: Record<string, string> = {
+  express: 'Express',
+  fastify: 'Fastify',
+  koa: 'Koa',
+  hono: 'Hono',
+  '@hapi/hapi': 'hapi',
+  '@nestjs/core': 'NestJS'
+}
+const SITE_DEPS = [
+  'vite',
+  'next',
+  'nuxt',
+  'gatsby',
+  'astro',
+  '@sveltejs/kit',
+  'react-scripts',
+  'react',
+  'vue',
+  'svelte'
+]
+
+function readPkg(dir: string): { deps: Record<string, string>; ok: boolean } {
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    return { deps: { ...pkg.dependencies, ...pkg.devDependencies }, ok: true }
+  } catch {
+    return { deps: {}, ok: false }
+  }
+}
+
+function websiteAt(dir: string): { framework: string } | null {
+  if (existsSync(join(dir, 'package.json'))) {
+    const { deps } = readPkg(dir)
+    if (SITE_DEPS.some((d) => d in deps)) {
+      const fe = detectFrontend(dir)
+      return { framework: fe.framework === 'unknown' ? 'JavaScript site' : fe.framework }
+    }
+  }
+  if (existsSync(join(dir, 'index.html'))) return { framework: 'plain HTML site' }
+  return null
+}
+
+function serverFramework(dir: string, runtime: 'node' | 'python'): string {
+  if (runtime === 'python') {
+    if (existsSync(join(dir, 'manage.py'))) return 'Django'
+    try {
+      const reqs = readFileSync(join(dir, 'requirements.txt'), 'utf8').toLowerCase()
+      if (reqs.includes('fastapi')) return 'FastAPI'
+      if (reqs.includes('flask')) return 'Flask'
+    } catch {
+      // fall through
+    }
+    return 'Python'
+  }
+  const { deps } = readPkg(dir)
+  for (const [dep, label] of Object.entries(SERVER_DEPS)) if (dep in deps) return label
+  return 'Node'
+}
+
+function findBackend(folder: string, rootIsSite: boolean): ProjectScan['backend'] {
+  const found = detectBackend(folder)
+  if (!found.runtime) return null
+  const dir = found.rootDir ? join(folder, found.rootDir) : folder
+  if (!found.rootDir) {
+    // Top-level package.json/requirements.txt: is it really a server?
+    if (found.runtime === 'node') {
+      const { deps } = readPkg(dir)
+      const isServer = Object.keys(SERVER_DEPS).some((d) => d in deps)
+      if (!isServer || rootIsSite) return null
+    } else if (rootIsSite) {
+      return null
+    }
+  }
+  return {
+    rootDir: found.rootDir,
+    runtime: found.runtime,
+    buildCommand: found.buildCommand,
+    startCommand: found.startCommand,
+    framework: serverFramework(dir, found.runtime)
+  }
+}
+
+function countKeys(folder: string): number {
+  const names = new Set<string>()
+  for (const file of ['.env', '.env.local', '.env.production', '.env.development']) {
+    let text: string
+    try {
+      text = readFileSync(join(folder, file), 'utf8')
+    } catch {
+      continue
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)
+      if (m) names.add(m[1])
+    }
+  }
+  return names.size
+}
+
+export function scanProject(folder: string): ProjectScan {
+  const website = websiteAt(folder)
+  let websiteElsewhere: string | null = null
+  if (!website) {
+    for (const sub of ['frontend', 'client', 'web', 'site', 'app']) {
+      if (websiteAt(join(folder, sub))) {
+        websiteElsewhere = sub
+        break
+      }
+    }
+  }
+  return {
+    name: basename(folder),
+    isGitRepo: existsSync(join(folder, '.git')),
+    website,
+    websiteElsewhere,
+    backend: findBackend(folder, !!website),
+    keyCount: countKeys(folder)
+  }
+}
+
+export function registerScanIpc(): void {
+  ipcMain.handle('project:scan', (_e, folderPath: string) => {
+    if (!isPickedFolder(folderPath))
+      throw new Error('Choose this folder with the folder picker first')
+    if (!existsSync(folderPath)) throw new Error("That folder doesn't exist anymore")
+    return scanProject(folderPath)
+  })
+}
