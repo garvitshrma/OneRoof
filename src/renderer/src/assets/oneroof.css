@@ -1926,3 +1926,40 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
 .switch.is-on i { transform: translateX(17px); background: var(--blue-hi); }
 .switch:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .quick-spin { animation-duration: 2.4s; } }
+
+/* Fog behind the quick tab: darkest at the top centre, where the panel sits,
+   fading down the screen and out to the sides */
+.catch-fog {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 52% at 50% 0%, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.5) 38%, rgba(0, 0, 0, 0) 78%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0%, rgba(0, 0, 0, 0.22) 14%, rgba(0, 0, 0, 0) 34%);
+  animation: fog-in 0.28s ease-out;
+}
+@keyframes fog-in { from { opacity: 0; } }
+
+/* The panel stays black; under the mouse only its edge lifts a touch */
+.quick { transition: border-color 0.3s ease; }
+.quick:hover { border-color: #3a3a41; }
+
+/* The pill stays black too, it just grows and brightens its edge */
+.pill-zone:hover .pill-bar {
+  background: #0b0b0c;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* "Open oneroof" as a quiet black pill */
+.quick-pill {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--hair-strong);
+  box-shadow: none;
+}
+.quick-pill:hover { background: var(--card-hi); }
+
+@media (prefers-reduced-motion: reduce) {
+  .catch-fog { animation: none; }
+  .quick { transition: none; }
+}
