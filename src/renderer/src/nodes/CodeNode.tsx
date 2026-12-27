@@ -36,7 +36,9 @@ export default function CodeNode({ id, data }: NodeProps<CodeNodeType>): React.J
     <div className="node node--code">
       <div className="node-header">
         <FolderIcon />
-        <span>Code</span>
+        <span className="node-title">
+          Your code<small>the folder on your computer</small>
+        </span>
       </div>
 
       <div className="node-body">

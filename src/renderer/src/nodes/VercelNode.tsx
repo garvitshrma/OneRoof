@@ -175,7 +175,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
     : source?.type !== 'github'
       ? 'Vercel deploys from GitHub. Connect a GitHub block here.'
       : !github?.repoFullName
-        ? 'Push to GitHub first'
+        ? 'Save your code to GitHub first'
         : !data.projectName
           ? 'Add a project name'
           : null
@@ -186,7 +186,9 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
       <div className="node-header">
         <DeployIcon />
-        <span>Vercel</span>
+        <span className="node-title">
+          Vercel<small>puts your website online</small>
+        </span>
         {auth.status === 'signed-in' && <span className="user-chip">{auth.username}</span>}
       </div>
 
@@ -239,7 +241,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               latest &&
               (BUSY_STATES.includes(latest.state) ? (
                 <>
-                  <div className="status status--busy">Deploying your latest push…</div>
+                  <div className="status status--busy">Updating your website…</div>
                   {latest.commitMessage && <p className="hint commit">{latest.commitMessage}</p>}
                   {latest.logs.length > 0 && (
                     <pre className="build-log">{latest.logs.join('\n')}</pre>
@@ -265,7 +267,9 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
             {watchError && <p className="hint">Watching deploys: {watchError}</p>}
             {autoNote && <p className="hint">{autoNote}</p>}
-            {!data.projectId && <p className="hint">Deploy once to start watching this project.</p>}
+            {!data.projectId && (
+              <p className="hint">Put it online once, then oneroof keeps an eye on it.</p>
+            )}
 
             {backend && (
               <div className="backend-wire">
@@ -342,7 +346,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               <p className="hint hint--todo">{missing}</p>
             ) : (
               <button className="nodrag btn btn--primary" onClick={() => startDeploy()}>
-                {data.url ? 'Deploy again' : 'Deploy'}
+                {data.url ? 'Update my website' : 'Put it online'}
               </button>
             )}
 

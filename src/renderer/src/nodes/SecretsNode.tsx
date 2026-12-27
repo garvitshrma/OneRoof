@@ -149,7 +149,9 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
 
       <div className="node-header">
         <KeyIcon />
-        <span>Secrets</span>
+        <span className="node-title">
+          Secrets<small>your private keys</small>
+        </span>
         {folder && (
           <button className="nodrag btn-link header-action" onClick={refresh} title="Check again">
             Refresh

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Edge, Node } from '@xyflow/react'
 import * as cmd from '../commands'
 import { MODES, setOpen, useAi } from '../stores/ai'
+import Logo from './Logo'
 import { useRuns } from '../stores/runs'
 import {
   ActivityIcon,
@@ -11,7 +12,6 @@ import {
   PlusIcon,
   ProjectsIcon,
   RedoIcon,
-  RoofMark,
   SparkIcon,
   TemplatesIcon,
   UndoIcon
@@ -52,7 +52,7 @@ export function Rail({
   return (
     <nav className="rail" aria-label="oneroof">
       <div className="rail-mark" title="oneroof">
-        <RoofMark />
+        <Logo size={34} />
       </div>
       {TOP.map(item)}
       <div className="rail-spacer" />

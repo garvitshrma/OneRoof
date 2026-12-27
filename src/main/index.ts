@@ -16,10 +16,19 @@ import icon from '../../resources/icon.png?asset'
 function createWindow(): void {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 620,
     show: false,
     autoHideMenuBar: true,
+    backgroundColor: '#0b0b0c',
+    // No native title bar: oneroof draws its own top bar. On Windows and Linux the
+    // minimise / maximise / close buttons are kept and drawn over the top right.
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin'
+      ? { titleBarOverlay: { color: '#0b0b0c', symbolColor: '#cfcfd4', height: 48 } }
+      : { trafficLightPosition: { x: 16, y: 17 } }),
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

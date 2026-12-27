@@ -180,7 +180,7 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
   const missing = !ghNode
     ? 'Connect a GitHub block to build your backend from it'
     : !github?.repoFullName
-      ? 'Push to GitHub first'
+      ? 'Save your code to GitHub first'
       : !folder
         ? 'The GitHub block needs a Code block with a folder'
         : null
@@ -196,7 +196,9 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
 
       <div className="node-header">
         <ServerIcon />
-        <span>Render</span>
+        <span className="node-title">
+          Render<small>runs your backend</small>
+        </span>
         {auth.status === 'signed-in' && <span className="user-chip">{auth.name}</span>}
       </div>
 
@@ -417,7 +419,7 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
                 className="nodrag btn btn--primary"
                 onClick={() => cmd.run('render.deploy', { blockId: id }).catch(() => {})}
               >
-                Deploy again
+                Update my backend
               </button>
             )}
             <p className="hint">

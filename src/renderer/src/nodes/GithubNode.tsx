@@ -116,7 +116,9 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
       <div className="node-header">
         <RepoIcon />
-        <span>GitHub</span>
+        <span className="node-title">
+          GitHub<small>keeps a safe copy</small>
+        </span>
         {auth.status === 'signed-in' && (
           <span className="user-chip" title={auth.user.name ?? auth.user.login}>
             <img src={auth.user.avatarUrl} alt="" />
@@ -216,7 +218,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
               <p className="hint hint--todo">{missing}</p>
             ) : (
               <button className="nodrag btn btn--primary" onClick={pushCode}>
-                {data.repoUrl ? 'Push changes' : 'Push to GitHub'}
+                {data.repoUrl ? 'Save to GitHub' : 'Save my code to GitHub'}
               </button>
             )}
 

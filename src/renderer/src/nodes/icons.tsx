@@ -1,88 +1,88 @@
-// Small line icons drawn for oneroof (inherit color from the parent via currentColor)
-
+// Block icons: a clean line icon on a small pastel tile with a folded corner.
+// Friendly, but grown-up.
 type IconProps = { size?: number }
 
-export function FolderIcon({ size = 15 }: IconProps): React.JSX.Element {
+const line = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.7,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const
+}
+
+function Tile({
+  kind,
+  size,
+  children
+}: {
+  kind: string
+  size: number
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h3.1l1.6 1.6h4.8c.83 0 1.5.67 1.5 1.5v6.4c0 .83-.67 1.5-1.5 1.5H3.25c-.83 0-1.5-.67-1.5-1.5v-8Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <span
+      className={`block-tile block-tile--${kind}`}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 20 20">
+        {children}
+      </svg>
+    </span>
   )
 }
 
-export function RepoIcon({ size = 15 }: IconProps): React.JSX.Element {
+export function FolderIcon({ size = 34 }: IconProps): React.JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="4.5" cy="3.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-      <circle cx="4.5" cy="12.5" r="1.75" stroke="currentColor" strokeWidth="1.4" />
-      <circle cx="11.5" cy="6" r="1.75" stroke="currentColor" strokeWidth="1.4" />
+    <Tile kind="code" size={size}>
       <path
-        d="M4.5 5.25v5.5M11.5 7.75c0 2-2 2.75-4.5 3.25"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
+        {...line}
+        d="M2.5 5.5c0-.8.6-1.5 1.5-1.5h3.6l1.7 1.8H16c.8 0 1.5.7 1.5 1.5v7.7c0 .8-.7 1.5-1.5 1.5H4c-.9 0-1.5-.7-1.5-1.5V5.5Z"
       />
-    </svg>
+      <path {...line} d="m8 10-1.8 1.6L8 13.2M12 10l1.8 1.6-1.8 1.6" />
+    </Tile>
   )
 }
 
-export function DeployIcon({ size = 15 }: IconProps): React.JSX.Element {
+export function RepoIcon({ size = 34 }: IconProps): React.JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.4" />
-      <path
-        d="M1.75 8h12.5M8 1.75c1.7 1.8 2.5 3.9 2.5 6.25S9.7 12.45 8 14.25M8 1.75C6.3 3.55 5.5 5.65 5.5 8s.8 4.45 2.5 6.25"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
+    <Tile kind="github" size={size}>
+      <circle {...line} cx="6" cy="4.5" r="1.8" />
+      <circle {...line} cx="6" cy="15.5" r="1.8" />
+      <circle {...line} cx="14" cy="8" r="1.8" />
+      <path {...line} d="M6 6.3v7.4M14 9.8c0 2.6-2.4 3.2-6.4 4.3" />
+    </Tile>
   )
 }
 
-export function KeyIcon({ size = 15 }: IconProps): React.JSX.Element {
+export function DeployIcon({ size = 34 }: IconProps): React.JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="5.5" cy="8" r="3.25" stroke="currentColor" strokeWidth="1.4" />
+    <Tile kind="vercel" size={size}>
+      <circle {...line} cx="10" cy="10" r="7" />
       <path
-        d="M8.75 8h6M12.5 8v2.5M14.75 8v1.75"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
+        {...line}
+        d="M3 10h14M10 3c2 2 2.8 4.4 2.8 7S12 15 10 17c-2-2-2.8-4.4-2.8-7S8 5 10 3Z"
       />
-    </svg>
+    </Tile>
   )
 }
 
-export function ServerIcon({ size = 15 }: IconProps): React.JSX.Element {
+export function ServerIcon({ size = 34 }: IconProps): React.JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect
-        x="2.25"
-        y="2.5"
-        width="11.5"
-        height="4.5"
-        rx="1.2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <rect
-        x="2.25"
-        y="9"
-        width="11.5"
-        height="4.5"
-        rx="1.2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <circle cx="5" cy="4.75" r="0.9" fill="currentColor" />
-      <circle cx="5" cy="11.25" r="0.9" fill="currentColor" />
-    </svg>
+    <Tile kind="render" size={size}>
+      <rect {...line} x="3" y="3.5" width="14" height="5.5" rx="1.6" />
+      <rect {...line} x="3" y="11" width="14" height="5.5" rx="1.6" />
+      <path {...line} d="M6 6.25h.01M6 13.75h.01M10 6.25h4M10 13.75h4" strokeWidth="2" />
+    </Tile>
+  )
+}
+
+export function KeyIcon({ size = 34 }: IconProps): React.JSX.Element {
+  return (
+    <Tile kind="secrets" size={size}>
+      <circle {...line} cx="7" cy="10" r="3.6" />
+      <path {...line} d="M10.6 10H17.5M14.5 10v2.6M16.8 10v2" />
+    </Tile>
   )
 }
 
@@ -94,7 +94,7 @@ const BLOCK_ICONS = {
   secrets: KeyIcon
 }
 
-export function BlockIcon({ type, size = 15 }: { type: string; size?: number }): React.JSX.Element {
+export function BlockIcon({ type, size = 34 }: { type: string; size?: number }): React.JSX.Element {
   const Icon = BLOCK_ICONS[type as keyof typeof BLOCK_ICONS] ?? FolderIcon
   return <Icon size={size} />
 }

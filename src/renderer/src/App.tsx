@@ -26,6 +26,7 @@ import AddBlockMenu from './components/AddBlockMenu'
 import { BlockBoundary } from './components/BlockBoundary'
 import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
+import Logo from './components/Logo'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
 import ActivityPanel from './components/panels/ActivityPanel'
 import ProjectsPanel from './components/panels/ProjectsPanel'
@@ -352,7 +353,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           fitView={!initialViewport}
           fitViewOptions={{ padding: 0.4, maxZoom: 1 }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1.4} />
+          <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="#2c2c31" />
           <Controls showInteractive={false} />
           <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
         </ReactFlow>
@@ -372,9 +373,11 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         {panel === 'settings' && <SettingsPanel onClose={() => setPanel(null)} />}
 
         {nodes.length === 0 && (
-          <p className="empty-hint">
-            Right-click anywhere, press Add block, or pick a template to start
-          </p>
+          <div className="empty-hint">
+            <Logo size={52} />
+            <h2>Nothing here yet</h2>
+            <p>Right-click anywhere, press Add block, or pick a template to get started.</p>
+          </div>
         )}
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
