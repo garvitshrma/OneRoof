@@ -61,6 +61,15 @@ function describeCanvas(nodes: Node[], edges: Edge[]): string {
           url: d.url ?? null,
           status
         }
+      case 'render':
+        return {
+          ...base,
+          serviceName: d.serviceName ?? null,
+          runtime: d.runtime ?? null,
+          created: !!d.serviceId,
+          url: d.url ?? null,
+          status
+        }
       default:
         return { ...base, status }
     }
@@ -71,8 +80,8 @@ function describeCanvas(nodes: Node[], edges: Edge[]): string {
 
 function systemPrompt(nodes: Node[], edges: Edge[]): string {
   return `You are the assistant inside oneroof, a desktop app where blocks on a canvas do real work.
-Blocks: code (a project folder on this computer), github (pushes that folder to a repo), vercel (deploys the repo), secrets (.env keys, synced to Vercel).
-Allowed lines: code -> github, code -> secrets, github -> vercel, secrets -> vercel.
+Blocks: code (a project folder on this computer), github (pushes that folder to a repo), vercel (deploys the repo as a website), render (runs a backend from the repo, free plan), secrets (.env keys, synced to Vercel or Render).
+Allowed lines: code -> github, code -> secrets, github -> vercel, github -> render, secrets -> vercel, secrets -> render, render -> vercel (the website uses the backend).
 The standard wiring for a project is all four: code -> github -> vercel, and code -> secrets -> vercel.
 
 You act ONLY by calling the tools. Calling a tool does not run it: you are writing a plan that the user will see on the canvas and approve. Call ALL the tools for the plan in one reply.
@@ -82,6 +91,8 @@ Rules:
 - When you add a block, give it an id like "github-2" that is not on the canvas yet, and use that id in later steps.
 - A new code block has no folder. Only the user can choose it, so say so in your reply.
 - If the user wants something online, on GitHub or deployed, the plan must END with the github.push and/or vercel.deploy steps. Creating blocks is not enough.
+- To connect a website to its backend: canvas.connect render -> vercel, then vercel.connectBackend.
+- A new render block needs render.create (after github.push). The user approves it once in a Render window. A render block that already has a service uses render.deploy.
 - github.push needs a repoName on the github block (set it with canvas.setField). vercel.deploy needs a projectName on the vercel block and a github block that has been pushed (or is pushed earlier in your plan).
 - Never invent secret values. Use secrets.set only with a value the user typed in this chat.
 - Signing in to GitHub or Vercel happens inside the blocks; you can't do it for the user.
@@ -233,16 +244,44 @@ export async function dryRun(steps: Step[], nodes: Node[], edges: Edge[]): Promi
         if (!d.projectName) return `${b.id} needs a projectName (use canvas.setField first)`
         return null
       }
+      case 'render.create': {
+        if (b.type !== 'render') return `${b.id} is not a Render block`
+        const gh = feeder(b.id, 'github')
+        if (!gh) return `${b.id} needs a GitHub block connected to it`
+        if (!pushed.has(gh.id)) return `${gh.id} must be pushed before creating the backend`
+        if (d.serviceId) return `${b.id} already has a backend. Use render.deploy.`
+        if (!d.serviceName || !d.runtime || !d.buildCommand || !d.startCommand)
+          return `${b.id} needs serviceName, runtime, buildCommand and startCommand (use canvas.setField)`
+        d.serviceId = 'planned'
+        return null
+      }
+      case 'vercel.connectBackend': {
+        if (b.type !== 'vercel') return `${b.id} is not a Vercel block`
+        const back = feeder(b.id, 'render')
+        if (!back)
+          return `${b.id} needs a line from a Render block (canvas.connect render -> vercel)`
+        if (!(back.data as { serviceId?: string }).serviceId)
+          return `${back.id} has no backend yet. Use render.create first.`
+        if (!feeder(b.id, 'github')) return `${b.id} needs a GitHub block connected to it`
+        return null
+      }
+      case 'render.deploy': {
+        if (b.type !== 'render') return `${b.id} is not a Render block`
+        if (!d.serviceId) return `${b.id} has no backend yet. Use render.create first.`
+        return null
+      }
       default: {
         if (b.type !== 'secrets') return `${b.id} is not a Secrets block`
         if (s.name !== 'secrets.remove' || s.input.local !== false) {
           if (!feeder(b.id, 'code')) return `${b.id} needs a Code block connected to it`
         }
-        if (
-          s.name === 'secrets.sync' &&
-          !es.some((x) => x.source === b.id && block(x.target)?.type === 'vercel')
+        const want = s.input.target as string | undefined
+        const targets = want ? [want] : ['vercel', 'render']
+        const hasTarget = es.some(
+          (x) => x.source === b.id && targets.includes(block(x.target)?.type ?? '')
         )
-          return `${b.id} needs a line to a deployed Vercel block`
+        if (s.name === 'secrets.sync' && !hasTarget)
+          return `${b.id} needs a line to a set-up ${want === 'render' ? 'Render' : 'Vercel or Render'} block`
         return null
       }
     }

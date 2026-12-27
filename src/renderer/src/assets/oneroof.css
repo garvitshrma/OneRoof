@@ -16,6 +16,7 @@
   --code: #e0a458; /* amber, a folder on a desk */
   --github: #a393eb; /* soft violet */
   --vercel: #5cc8d6;
+  --render: #c9d46a; /* lime, for the backend engine room */
   --secrets: #e98aa8; /* rose, for keys */ /* cool cyan, the sky your site goes live in */
   --ok: #4cc38a;
   --error: #f08080;
@@ -102,6 +103,9 @@ body {
 }
 .node--vercel {
   --accent: var(--vercel);
+}
+.node--render {
+  --accent: var(--render);
 }
 .node--secrets {
   --accent: var(--secrets);
@@ -978,3 +982,23 @@ body {
   min-height: 38px;
   font: 12.5px/1.45 var(--font);
 }
+
+.add-menu-item--render { --accent: var(--render); }
+.c-render { background: var(--render); }
+.render-fields { display: grid; gap: 8px; }
+.render-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.node select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.node--crashed { --accent: var(--error); width: 260px; }
+
+.backend-wire { display: grid; gap: 6px; padding: 10px 0 2px; border-top: 1px solid var(--line); }
+.segmented--small button { font-size: 11.5px; padding-block: 5px; }

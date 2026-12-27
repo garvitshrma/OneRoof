@@ -133,6 +133,7 @@ export const githubPush = defineCommand({
     )
 
     // Make sure Vercel actually deploys THIS commit
+    for (const r of downstream(ctx, gh.id, 'render')) watchClosely(r.id, 3 * 60 * 1000)
     for (const v of downstream(ctx, gh.id, 'vercel')) {
       followPush(ctx, v.id, result.branch, result.commitSha)
     }
@@ -203,22 +204,99 @@ export const vercelDeploy = defineCommand({
   }
 })
 
+// Tell the website where the backend is: an API URL env var (frameworks with a
+// build step) or an /api proxy in vercel.json (any site, even plain HTML)
+export const vercelConnectBackend = defineCommand({
+  name: 'vercel.connectBackend',
+  kind: 'world',
+  summary:
+    'Connect the website (vercel block) to the backend (a render block with a line to it). mode: "auto" (default; picks env var for Vite/Next/etc, proxy for plain sites), "env" (sets e.g. VITE_API_URL and redeploys) or "proxy" (forwards /api/* to the backend via vercel.json and pushes).',
+  input: z.object({ blockId, mode: z.enum(['auto', 'env', 'proxy']).optional() }),
+  describe: (i) => `Connect the backend to the website (${i.blockId})`,
+  run: async (i, ctx) => {
+    const v = block(ctx, i.blockId, 'vercel')
+    const vd = v.data as { projectId?: string; backendChoice?: 'auto' | 'env' | 'proxy' }
+    const back = upstream(ctx, v.id, 'render')
+    const url = (back?.node.data as { url?: string | null } | undefined)?.url
+    const gh = upstream(ctx, v.id, 'github')
+    const code = gh ? upstream(ctx, gh.node.id, 'code') : null
+    const folder = (code?.node.data as { folderPath?: string } | undefined)?.folderPath
+    if (!back) throw new Error('Draw a line from a Render block to this Vercel block first')
+    if (!url) throw new Error('Set up the Render backend first')
+    if (!gh || !folder) throw new Error('This Vercel block needs a GitHub block with a Code folder')
+    const choice = i.mode ?? vd.backendChoice ?? 'auto'
+
+    const wired = await work(v.id, 'Connecting the backend…', async () => {
+      const fe = await window.oneroof.wiring.detect(folder)
+      const mode = choice === 'auto' ? fe.mode : choice
+      // Env vars only reach sites that are built (Vite, Next…). Plain HTML never sees them.
+      if (mode === 'env' && !fe.envKey) {
+        throw new Error(
+          `This looks like a ${fe.framework} with no build step, so an env var can't reach it. Use /api proxy (or Auto).`
+        )
+      }
+      if (mode === 'env') {
+        const key = fe.envKey ?? 'VITE_API_URL'
+        if (!vd.projectId) throw new Error('Deploy the website once first')
+        await window.oneroof.wiring.setVercelEnv(vd.projectId, key, url)
+        return { mode, key, changed: true }
+      }
+      const { changed } = await window.oneroof.wiring.writeProxy(folder, url)
+      return { mode, key: null, changed }
+    })
+    patchData(ctx, v.id, {
+      wiredMode: wired.mode,
+      wiredChoice: choice,
+      wiredUrl: url,
+      wiredKey: wired.key
+    })
+    setLine(ctx, back.edgeId, 'edge--live')
+    setRun(v.id, undefined) // free the block so the follow-up steps can use it
+
+    // Apply it: env vars need a redeploy; a new vercel.json needs a push
+    // (and Vercel deploys every push)
+    if (wired.mode === 'env') await run('vercel.deploy', { blockId: v.id })
+    else if (wired.changed) {
+      await run('github.push', { blockId: gh.node.id, message: 'Forward /api to the backend' })
+    }
+    done(
+      v.id,
+      wired.mode === 'env'
+        ? `Backend connected: ${wired.key} points to your backend`
+        : 'Backend connected: /api/* on your site goes to your backend'
+    )
+    return { output: { mode: wired.mode } }
+  }
+})
+
 // ───────────── Secrets ─────────────
 // The AI can name keys and trigger syncs. Values stay in the main process.
 
+type Target = 'vercel' | 'render'
+const targetName = (t: Target): string => (t === 'render' ? 'Render' : 'Vercel')
+
+// Where keys go: the connected Vercel or Render block (Vercel first if both)
 function secretsTargets(
   ctx: CanvasCtx,
-  id: string
-): { folder?: string; projectId?: string; vercelId?: string } {
+  id: string,
+  want?: Target
+): { folder?: string; projectId?: string; target: Target; targetId?: string } {
   block(ctx, id, 'secrets')
   const code = upstream(ctx, id, 'code')
   const vercel = downstream(ctx, id, 'vercel')[0]
+  const render = downstream(ctx, id, 'render')[0]
+  const target: Target = want ?? (vercel ? 'vercel' : render ? 'render' : 'vercel')
+  const node = target === 'render' ? render : vercel
+  const data = node?.data as { projectId?: string; serviceId?: string } | undefined
   return {
     folder: (code?.node.data as { folderPath?: string } | undefined)?.folderPath,
-    projectId: (vercel?.data as { projectId?: string } | undefined)?.projectId,
-    vercelId: vercel?.id
+    projectId: target === 'render' ? data?.serviceId : data?.projectId,
+    target,
+    targetId: node?.id
   }
 }
+
+const target = z.enum(['vercel', 'render']).optional()
 
 const keyName = z
   .string()
@@ -245,18 +323,21 @@ export const secretsSync = defineCommand({
   name: 'secrets.sync',
   kind: 'world',
   summary:
-    'Upload keys from .env to the connected Vercel project (all keys, or only the ones listed). Redeploy afterwards.',
-  input: z.object({ blockId, keys: z.array(keyName).optional() }),
+    'Upload keys from .env to the connected Vercel or Render block (target; Vercel by default). All keys, or only the ones listed. Redeploy afterwards.',
+  input: z.object({ blockId, keys: z.array(keyName).optional(), target }),
   describe: (i) =>
-    i.keys?.length ? `Sync ${i.keys.join(', ')} to Vercel` : 'Sync all keys to Vercel',
+    `Sync ${i.keys?.length ? i.keys.join(', ') : 'all keys'} to ${targetName(i.target ?? 'vercel')}`,
   run: async (i, ctx) => {
-    const { folder, projectId } = secretsTargets(ctx, i.blockId)
-    if (!folder) throw new Error('Connect a Code block to this Secrets block first')
-    if (!projectId) throw new Error('Connect a deployed Vercel block to this Secrets block first')
-    const count = await work(i.blockId, 'Saving keys on Vercel…', () =>
+    const t = secretsTargets(ctx, i.blockId, i.target)
+    const name = targetName(t.target)
+    if (!t.folder) throw new Error('Connect a Code block to this Secrets block first')
+    if (!t.projectId) throw new Error(`Connect a set-up ${name} block to this Secrets block first`)
+    const folder = t.folder
+    const projectId = t.projectId
+    const count = await work(i.blockId, `Saving keys on ${name}…`, () =>
       window.oneroof.secrets.sync(folder, projectId, i.keys)
     )
-    done(i.blockId, 'Saved on Vercel. Redeploy so your site picks them up.')
+    done(i.blockId, `Saved on ${name}. Redeploy so your app picks them up.`)
     return { output: { synced: count } }
   }
 })
@@ -264,17 +345,19 @@ export const secretsSync = defineCommand({
 export const secretsRemove = defineCommand({
   name: 'secrets.remove',
   kind: 'world',
-  summary: 'Remove a key from the .env file, from Vercel, or both.',
+  summary:
+    'Remove a key from the .env file (local), from the connected Vercel or Render block (vercel: true means the remote target), or both.',
   input: z.object({
     blockId,
     key: keyName,
     local: z.boolean().default(true),
-    vercel: z.boolean().default(true)
+    vercel: z.boolean().default(true),
+    target
   }),
   describe: (i) =>
-    `Remove ${i.key} from ${[i.local && '.env', i.vercel && 'Vercel'].filter(Boolean).join(' and ')}`,
+    `Remove ${i.key} from ${[i.local && '.env', i.vercel && targetName(i.target ?? 'vercel')].filter(Boolean).join(' and ')}`,
   run: async (i, ctx) => {
-    const { folder, projectId } = secretsTargets(ctx, i.blockId)
+    const { folder, projectId } = secretsTargets(ctx, i.blockId, i.target)
     if (i.local && !folder) throw new Error('Connect a Code block to remove local keys')
     await work(i.blockId, `Removing ${i.key}…`, () =>
       window.oneroof.secrets.remove(i.local ? (folder ?? null) : null, i.key, {
@@ -287,7 +370,116 @@ export const secretsRemove = defineCommand({
   }
 })
 
+// ───────────── Render ─────────────
+
+type RenderData = {
+  serviceName?: string
+  rootDir?: string
+  runtime?: 'node' | 'python'
+  buildCommand?: string
+  startCommand?: string
+  serviceId?: string
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+// Blocks whose "waiting for you in the browser" step was cancelled
+const cancelled = new Set<string>()
+export function cancelWaiting(blockId: string): void {
+  cancelled.add(blockId)
+}
+
+// Free backends can't be created through Render's API, so: write render.yaml
+// (plan: free), push it, let the user approve it once in Render's window,
+// then find the new service and take over.
+export const renderCreate = defineCommand({
+  name: 'render.create',
+  kind: 'world',
+  summary:
+    'Create a free backend on Render from the connected GitHub repo. The block needs serviceName, runtime, buildCommand and startCommand. The user approves it once in a Render window.',
+  input: z.object({ blockId }),
+  describe: (i) => `Create the backend on Render (${i.blockId})`,
+  run: async (i, ctx) => {
+    const r = block(ctx, i.blockId, 'render')
+    const d = r.data as RenderData
+    const gh = upstream(ctx, r.id, 'github')
+    const repoFullName = (gh?.node.data as { repoFullName?: string } | undefined)?.repoFullName
+    const code = gh ? upstream(ctx, gh.node.id, 'code') : null
+    const folderPath = (code?.node.data as { folderPath?: string } | undefined)?.folderPath
+    if (!gh) throw new Error('Connect a GitHub block to this Render block first')
+    if (!repoFullName) throw new Error('Push to GitHub first')
+    if (!folderPath) throw new Error("The GitHub block's Code block needs a folder")
+    if (!d.serviceName || !d.runtime || !d.buildCommand || !d.startCommand) {
+      throw new Error('Fill in the service name, runtime, build and start commands')
+    }
+    if (d.serviceId) throw new Error('This block already has a Render service')
+
+    const found = await work(r.id, 'Writing render.yaml…', async () => {
+      await window.oneroof.render.writeBlueprint({
+        folderPath,
+        name: d.serviceName!,
+        rootDir: (d.rootDir ?? '').replace(/^[\\/]+|[\\/]+$/g, ''),
+        runtime: d.runtime!,
+        buildCommand: d.buildCommand!,
+        startCommand: d.startCommand!
+      })
+      setRun(r.id, { status: 'running', message: 'Pushing render.yaml to GitHub…', logs: [] })
+      await run('github.push', { blockId: gh.node.id, message: 'Add render.yaml for Render' })
+      // Already created (e.g. approved earlier)? Then just link it.
+      const existing = await window.oneroof.render.findService(d.serviceName!)
+      if (existing) return existing
+
+      await window.oneroof.render.openBlueprint(`https://github.com/${repoFullName}`)
+      setRun(r.id, {
+        status: 'running',
+        message: 'Approve the backend on Render in your browser. oneroof will notice by itself.',
+        logs: []
+      })
+      // Check every 4 seconds for up to 10 minutes
+      cancelled.delete(r.id)
+      for (let tries = 0; tries < 150; tries++) {
+        await sleep(4000)
+        if (cancelled.delete(r.id)) throw new Error('Stopped waiting for Render')
+        const service = await window.oneroof.render.findService(d.serviceName!).catch(() => null)
+        if (service) return service
+      }
+      throw new Error(
+        "Render didn't create the backend within 10 minutes. Click Create to try again."
+      )
+    })
+    patchData(ctx, r.id, {
+      serviceId: found.id,
+      url: found.url,
+      dashboardUrl: found.dashboardUrl
+    })
+    setLine(ctx, gh.edgeId, 'edge--live')
+    done(r.id, 'Backend created. Render is building it now.')
+    watchClosely(r.id, 5 * 60 * 1000)
+    return { output: { serviceId: found.id, url: found.url } }
+  }
+})
+
+export const renderDeploy = defineCommand({
+  name: 'render.deploy',
+  kind: 'world',
+  summary: 'Deploy the Render backend again (for example after its keys changed).',
+  input: z.object({ blockId }),
+  describe: (i) => `Deploy the backend on Render (${i.blockId})`,
+  run: async (i, ctx) => {
+    const r = block(ctx, i.blockId, 'render')
+    const serviceId = (r.data as RenderData).serviceId
+    if (!serviceId) throw new Error('Set up the Render backend first')
+    await work(r.id, 'Starting a deploy…', () => window.oneroof.render.deploy(serviceId))
+    done(r.id, 'Deploy started')
+    watchClosely(r.id, 5 * 60 * 1000)
+    return { output: null }
+  }
+})
+
 export const worldCommands = {
+  'vercel.connectBackend': vercelConnectBackend,
+  'render.create': renderCreate,
+  'render.deploy': renderDeploy,
   'github.push': githubPush,
   'vercel.deploy': vercelDeploy,
   'secrets.set': secretsSet,

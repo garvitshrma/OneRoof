@@ -20,8 +20,11 @@ import CodeNode from './nodes/CodeNode'
 import GithubNode from './nodes/GithubNode'
 import VercelNode from './nodes/VercelNode'
 import SecretsNode from './nodes/SecretsNode'
+import RenderNode from './nodes/RenderNode'
 import * as cmd from './commands'
 import AddBlockMenu from './components/AddBlockMenu'
+import { BlockBoundary } from './components/BlockBoundary'
+import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
 import ActivityPanel from './components/panels/ActivityPanel'
@@ -33,11 +36,13 @@ import GhostNode from './nodes/GhostNode'
 import { useAi } from './stores/ai'
 import { ghostsFor } from './ai/agent'
 
+// Each block is wrapped so a crash in one can't blank the whole canvas
 const nodeTypes = {
-  code: CodeNode,
-  github: GithubNode,
-  vercel: VercelNode,
-  secrets: SecretsNode,
+  code: withBoundary('Code', CodeNode),
+  github: withBoundary('GitHub', GithubNode),
+  vercel: withBoundary('Vercel', VercelNode),
+  secrets: withBoundary('Secrets', SecretsNode),
+  render: withBoundary('Render', RenderNode),
   ghost: GhostNode
 }
 
@@ -59,7 +64,9 @@ const minimapColor = (node: Node): string =>
         ? '#5CC8D6'
         : node.type === 'secrets'
           ? '#E98AA8'
-          : '#5B6B85'
+          : node.type === 'render'
+            ? '#C9D46A'
+            : '#5B6B85'
 
 type SavedCanvas = NonNullable<Awaited<ReturnType<typeof window.oneroof.canvas.load>>>
 
@@ -377,7 +384,9 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
       </main>
 
       <StatusBar nodes={nodes} edges={edges} />
-      <AiDock nodes={nodes} edges={edges} />
+      <BlockBoundary name="AI">
+        <AiDock nodes={nodes} edges={edges} />
+      </BlockBoundary>
 
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
     </div>

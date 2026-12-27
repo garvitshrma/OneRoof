@@ -2,22 +2,24 @@ import { z } from 'zod'
 import type { Edge, Node, XYPosition } from '@xyflow/react'
 import { defineCommand, type CanvasCtx } from './core'
 
-export const BLOCK_TYPES = ['code', 'github', 'vercel', 'secrets'] as const
+export const BLOCK_TYPES = ['code', 'github', 'vercel', 'render', 'secrets'] as const
 export type BlockType = (typeof BLOCK_TYPES)[number]
 
 export const BLOCK_LABEL: Record<BlockType, string> = {
   code: 'Code',
   github: 'GitHub',
   vercel: 'Vercel',
+  render: 'Render',
   secrets: 'Secrets'
 }
 
 // Which block may plug into which. The AI can only make lines that make sense.
 const CAN_CONNECT: Record<BlockType, BlockType[]> = {
   code: ['github', 'secrets'],
-  github: ['vercel'],
-  secrets: ['vercel'],
-  vercel: []
+  github: ['vercel', 'render'],
+  secrets: ['vercel', 'render'],
+  vercel: [],
+  render: ['vercel'] // backend -> website: oneroof tells the website where the backend is
 }
 
 // Fields a command may change, per block type. Everything else (repo URL,
@@ -29,7 +31,14 @@ const EDITABLE: Partial<Record<BlockType, Record<string, z.ZodType>>> = {
     visibility: z.enum(['private', 'public']),
     commitMessage: z.string().max(500)
   },
-  vercel: { projectName: z.string().max(100) }
+  vercel: { projectName: z.string().max(100) },
+  render: {
+    serviceName: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/i, 'Use letters, numbers and -'),
+    rootDir: z.string().max(200),
+    runtime: z.enum(['node', 'python']),
+    buildCommand: z.string().max(300),
+    startCommand: z.string().max(300)
+  }
 }
 
 const position = z.object({ x: z.number(), y: z.number() })
@@ -112,7 +121,7 @@ export const connect = defineCommand({
   name: 'canvas.connect',
   kind: 'canvas',
   summary:
-    'Draw a line from one block to another. Allowed: code→github, code→secrets, github→vercel, secrets→vercel.',
+    'Draw a line from one block to another. Allowed: code→github, code→secrets, github→vercel, github→render, secrets→vercel, secrets→render, render→vercel (website uses the backend).',
   input: z.object({ from: blockId, to: blockId }),
   describe: (i) => `Connect ${i.from} to ${i.to}`,
   run: (i, ctx) => {
@@ -175,7 +184,7 @@ export const setField = defineCommand({
   name: 'canvas.setField',
   kind: 'canvas',
   summary:
-    'Fill in a field on a block. github: repoName, description, visibility ("private"|"public"). vercel: projectName.',
+    'Fill in a field on a block. github: repoName, description, visibility ("private"|"public"), commitMessage. vercel: projectName. render: serviceName, rootDir, runtime ("node"|"python"), buildCommand, startCommand.',
   input: z.object({ blockId, field: z.string(), value: z.union([z.string(), z.boolean()]) }),
   describe: (i) => `Set ${i.field} on ${i.blockId}`,
   run: (i, ctx) => {

@@ -1,3 +1,4 @@
+import { renderApi } from './render'
 import { app, ipcMain } from 'electron'
 import { createHash } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
@@ -140,6 +141,17 @@ type VercelEnv = { id: string; key: string; type?: string; target?: string[] | s
 const isPublicKey = (key: string): boolean => PUBLIC_PREFIXES.some((p) => key.startsWith(p))
 const isStoredAsSecret = (env: VercelEnv): boolean => env.type === 'sensitive'
 
+// ───────────── Render targets ─────────────
+// The Secrets block can sync to a Render service too. Its id starts with "srv-".
+const isRender = (targetId: string): boolean => targetId.startsWith('srv-')
+
+async function listRenderKeys(serviceId: string): Promise<string[]> {
+  const rows = await renderApi<Array<{ envVar: { key: string } }>>(
+    `/services/${encodeURIComponent(serviceId)}/env-vars?limit=100`
+  )
+  return rows.map((r) => r.envVar.key)
+}
+
 async function listVercelEnv(projectId: string): Promise<VercelEnv[]> {
   const res = await vercelApi<{ envs?: VercelEnv[] }>(`/v10/projects/${projectId}/env`)
   return res.envs ?? []
@@ -159,11 +171,16 @@ export async function scanSecrets(folder: string, projectId?: string): Promise<S
   if (!projectId) return report
 
   try {
-    const remote = await listVercelEnv(projectId)
-    const remoteKeys = new Set(remote.map((e) => e.key))
-    for (const info of keys) {
-      info.readableOnVercel =
-        !info.isPublic && remote.some((e) => e.key === info.key && !isStoredAsSecret(e))
+    let remoteKeys: Set<string>
+    if (isRender(projectId)) {
+      remoteKeys = new Set(await listRenderKeys(projectId))
+    } else {
+      const remote = await listVercelEnv(projectId)
+      remoteKeys = new Set(remote.map((e) => e.key))
+      for (const info of keys) {
+        info.readableOnVercel =
+          !info.isPublic && remote.some((e) => e.key === info.key && !isStoredAsSecret(e))
+      }
     }
     const prints = loadFingerprints()[projectId] ?? {}
     for (const info of keys) {
@@ -175,7 +192,10 @@ export async function scanSecrets(folder: string, projectId?: string): Promise<S
     }
     report.vercelOnly = [...remoteKeys].filter((k) => !values.has(k)).sort()
   } catch (err) {
-    report.vercelError = err instanceof Error ? err.message : 'Could not read Vercel'
+    report.vercelError =
+      err instanceof Error
+        ? err.message
+        : `Could not read ${isRender(projectId) ? 'Render' : 'Vercel'}`
   }
   return report
 }
@@ -186,10 +206,26 @@ export async function syncSecrets(
   onlyKeys?: string[]
 ): Promise<number> {
   const { values } = readLocal(folder)
-  const remote = await listVercelEnv(projectId)
   const all = loadFingerprints()
   const prints = (all[projectId] ??= {})
   let count = 0
+
+  if (isRender(projectId)) {
+    // Render keeps one value per key; PUT adds or replaces it
+    for (const [key, value] of values) {
+      if (onlyKeys && !onlyKeys.includes(key)) continue
+      await renderApi(
+        `/services/${encodeURIComponent(projectId)}/env-vars/${encodeURIComponent(key)}`,
+        { method: 'PUT', body: { value } }
+      )
+      prints[key] = sha256(value)
+      count++
+    }
+    writeJsonAtomic(fingerprintFile(), all)
+    return count
+  }
+
+  const remote = await listVercelEnv(projectId)
   for (const [key, value] of values) {
     if (onlyKeys && !onlyKeys.includes(key)) continue
     const wantSecret = !isPublicKey(key)
@@ -232,7 +268,15 @@ export async function removeSecret(
   where: { local: boolean; vercelProjectId?: string }
 ): Promise<void> {
   if (where.local && folder) writeKey(folder, key, null)
-  if (where.vercelProjectId) {
+  if (where.vercelProjectId && isRender(where.vercelProjectId)) {
+    await renderApi(
+      `/services/${encodeURIComponent(where.vercelProjectId)}/env-vars/${encodeURIComponent(key)}`,
+      { method: 'DELETE' }
+    )
+    const all = loadFingerprints()
+    delete all[where.vercelProjectId]?.[key]
+    writeJsonAtomic(fingerprintFile(), all)
+  } else if (where.vercelProjectId) {
     const remote = await listVercelEnv(where.vercelProjectId)
     for (const env of remote.filter((e) => e.key === key)) {
       await vercelApi(`/v9/projects/${where.vercelProjectId}/env/${env.id}`, { method: 'DELETE' })

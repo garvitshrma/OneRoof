@@ -43,6 +43,16 @@ type AiSettings = {
   hasKey: boolean
   providers: Array<{ id: string; label: string; baseUrl: string }>
 }
+type RenderService = {
+  id: string
+  name: string
+  type: string
+  repo: string | null
+  rootDir: string
+  url: string | null
+  plan: string | null
+  dashboardUrl: string | null
+}
 type SecretsReport = {
   files: string[]
   keys: Array<{
@@ -91,6 +101,47 @@ declare global {
           rounds: number
           finish: string
         }>
+      }
+      wiring: {
+        detect: (folderPath: string) => Promise<{
+          mode: 'env' | 'proxy'
+          envKey: string | null
+          framework: string
+        }>
+        writeProxy: (folderPath: string, backendUrl: string) => Promise<{ changed: boolean }>
+        setVercelEnv: (projectId: string, key: string, backendUrl: string) => Promise<void>
+      }
+      render: {
+        getUser: () => Promise<{ name: string; ownerId: string } | null>
+        setKey: (key: string) => Promise<{ name: string; ownerId?: string }>
+        signOut: () => Promise<void>
+        openKeys: () => Promise<void>
+        listServices: () => Promise<RenderService[]>
+        getService: (serviceId: string) => Promise<RenderService>
+        findService: (name: string) => Promise<RenderService | null>
+        latestDeploy: (serviceId: string) => Promise<{
+          id: string
+          status: string
+          createdAt: number
+          commitMessage: string | null
+          commitSha: string | null
+        } | null>
+        deploy: (serviceId: string) => Promise<{ id: string | null }>
+        detect: (folderPath: string) => Promise<{
+          rootDir: string
+          runtime: 'node' | 'python' | null
+          buildCommand: string
+          startCommand: string
+        }>
+        writeBlueprint: (input: {
+          folderPath: string
+          name: string
+          rootDir: string
+          runtime: 'node' | 'python'
+          buildCommand: string
+          startCommand: string
+        }) => Promise<void>
+        openBlueprint: (repoUrl: string) => Promise<void>
       }
       secrets: {
         scan: (folder: string, projectId?: string) => Promise<SecretsReport>

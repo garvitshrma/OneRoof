@@ -55,7 +55,7 @@ export function describeCommands(): Array<{
 }
 
 export { bindCanvas } from './core'
-export { listenForProgress, cleanError } from './world'
+export { listenForProgress, cleanError, cancelWaiting } from './world'
 export {
   undo,
   redo,

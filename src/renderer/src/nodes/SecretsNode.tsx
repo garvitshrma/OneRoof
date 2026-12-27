@@ -1,22 +1,51 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Handle, Position, useNodeConnections, useNodesData, type Node } from '@xyflow/react'
 import { KeyIcon } from './icons'
 import * as cmd from '../commands'
 import { useRun } from '../stores/runs'
 
 type CodeData = { folderPath?: string }
-type VercelData = { projectId?: string; projectName?: string }
+type TargetData = {
+  projectId?: string
+  projectName?: string
+  serviceId?: string
+  serviceName?: string
+}
 type Report = Awaited<ReturnType<typeof window.oneroof.secrets.scan>>
 
-const STATUS_LABEL: Record<string, string> = {
-  synced: 'On Vercel',
-  missing: 'Not on Vercel',
-  changed: 'Changed locally',
-  'on-vercel': 'On Vercel',
-  local: 'Local only'
-}
+const statusLabel = (status: string, where: string): string =>
+  ({
+    synced: `On ${where}`,
+    missing: `Not on ${where}`,
+    changed: 'Changed locally',
+    'on-vercel': `On ${where}`,
+    local: 'Local only'
+  })[status] ?? status
 
 const cleanError = cmd.cleanError
+
+// Which connected block receives the keys, as plain values
+function pickTarget(
+  nodes: Array<{ id: string; type?: string; data: TargetData }>,
+  pickedId: string | null
+): {
+  targets: Array<{ id: string; type?: string; data: TargetData }>
+  targetNode: { id: string; type?: string; data: TargetData } | undefined
+  target: 'vercel' | 'render'
+  where: string
+  projectId: string | undefined
+  targetLabel: string
+} {
+  const targets = nodes.filter((n) => n.type === 'vercel' || n.type === 'render')
+  const targetNode = targets.find((n) => n.id === pickedId) ?? targets[0]
+  const target = targetNode?.type === 'render' ? 'render' : 'vercel'
+  const where = target === 'render' ? 'Render' : 'Vercel'
+  const projectId = target === 'render' ? targetNode?.data.serviceId : targetNode?.data.projectId
+  const targetLabel =
+    (target === 'render' ? targetNode?.data.serviceName : targetNode?.data.projectName) ||
+    `your ${where} project`
+  return { targets, targetNode, target, where, projectId, targetLabel }
+}
 
 // Secrets block: reads the .env files of the connected Code block and keeps the
 // connected Vercel project in sync. It only ever sees key NAMES, never values.
@@ -24,11 +53,14 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
   const input = useNodeConnections({ handleType: 'target' })
   const output = useNodeConnections({ handleType: 'source' })
   const codeNodes = useNodesData<Node<CodeData>>(input.map((c) => c.source))
-  const vercelNodes = useNodesData<Node<VercelData>>(output.map((c) => c.target))
+  const targetNodes = useNodesData<Node<TargetData>>(output.map((c) => c.target))
   const folder = codeNodes.find((n) => n.type === 'code')?.data.folderPath
-  const vercelNode = vercelNodes.find((n) => n.type === 'vercel')
-  const vercel = vercelNode?.data
-  const projectId = vercel?.projectId
+  // Keys can go to Vercel and/or Render: if both are connected, you pick
+  const [targetPick, setTargetPick] = useState<string | null>(null)
+  const { targets, targetNode, target, where, projectId, targetLabel } = pickTarget(
+    targetNodes,
+    targetPick
+  )
 
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState<string | null>(null) // reading .env / Vercel failed
@@ -42,36 +74,39 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
   const [newKey, setNewKey] = useState('')
   const [newValue, setNewValue] = useState('')
 
-  const refresh = useCallback(async () => {
-    if (!folder) return
-    try {
-      setReport(await window.oneroof.secrets.scan(folder, projectId))
-      setError(null)
-    } catch (err) {
-      setError(cleanError(err, 'Could not read your keys'))
-    }
-  }, [folder, projectId])
-
-  // Re-check when connections change, and whenever the window regains focus
-  // (the user may have edited .env in their editor)
+  // Reading the keys: bump `version` to read them again
+  const [version, setVersion] = useState(0)
+  const refresh = (): void => setVersion((v) => v + 1)
   useEffect(() => {
     if (!folder) return
-    const run = (): void => void refresh()
-    const id = setTimeout(run, 0)
-    window.addEventListener('focus', run)
+    let cancelled = false
+    window.oneroof.secrets
+      .scan(folder, projectId)
+      .then((r) => {
+        if (cancelled) return
+        setReport(r)
+        setError(null)
+      })
+      .catch((err) => !cancelled && setError(cleanError(err, 'Could not read your keys')))
     return () => {
-      clearTimeout(id)
-      window.removeEventListener('focus', run)
+      cancelled = true
     }
-  }, [folder, refresh])
+  }, [folder, projectId, version])
+
+  // Read again whenever the window regains focus (you may have edited .env)
+  useEffect(() => {
+    const onFocus = (): void => setVersion((v) => v + 1)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
 
   // After any command on this block finishes, read the keys again
   const finishedAt = run && run.status !== 'running' ? run.at : 0
   useEffect(() => {
     if (!finishedAt) return
-    const t = setTimeout(() => void refresh(), 0)
+    const t = setTimeout(() => setVersion((v) => v + 1), 0)
     return () => clearTimeout(t)
-  }, [finishedAt, refresh])
+  }, [finishedAt])
 
   const act = (p: Promise<unknown>): Promise<void> => p.then(() => {}).catch(() => {})
 
@@ -83,7 +118,7 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
     toSync.length > 0 && toSync.every((k) => k.status !== 'missing' && k.status !== 'changed')
 
   async function sync(): Promise<void> {
-    await act(cmd.run('secrets.sync', { blockId: id, keys: toSync.map((k) => k.key) }))
+    await act(cmd.run('secrets.sync', { blockId: id, keys: toSync.map((k) => k.key), target }))
   }
 
   async function save(): Promise<void> {
@@ -95,14 +130,16 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
   }
 
   async function remove(key: string, onVercel: boolean, local: boolean): Promise<void> {
-    const places = [local && 'your .env file', onVercel && 'Vercel'].filter(Boolean).join(' and ')
+    const places = [local && 'your .env file', onVercel && where].filter(Boolean).join(' and ')
     if (!window.confirm(`Remove ${key} from ${places}?`)) return
-    await act(cmd.run('secrets.remove', { blockId: id, key, local, vercel: onVercel }))
+    await act(cmd.run('secrets.remove', { blockId: id, key, local, vercel: onVercel, target }))
   }
 
   function redeploy(): void {
-    if (!vercelNode) return
-    cmd.run('vercel.deploy', { blockId: vercelNode.id }).catch(() => {})
+    if (!targetNode) return
+    cmd
+      .run(target === 'render' ? 'render.deploy' : 'vercel.deploy', { blockId: targetNode.id })
+      .catch(() => {})
     if (run?.status === 'done') setHideNote(run.at)
   }
 
@@ -114,11 +151,7 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
         <KeyIcon />
         <span>Secrets</span>
         {folder && (
-          <button
-            className="nodrag btn-link header-action"
-            onClick={() => void refresh()}
-            title="Check again"
-          >
+          <button className="nodrag btn-link header-action" onClick={refresh} title="Check again">
             Refresh
           </button>
         )}
@@ -129,6 +162,22 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
           <p className="hint hint--todo">Connect a Code block to read its .env keys</p>
         ) : (
           <>
+            {targets.length > 1 && (
+              <div className="segmented nodrag" role="radiogroup" aria-label="Sync keys to">
+                {targets.map((t) => (
+                  <button
+                    key={t.id}
+                    role="radio"
+                    aria-checked={t.id === targetNode?.id}
+                    className={t.id === targetNode?.id ? 'is-active' : ''}
+                    onClick={() => setTargetPick(t.id)}
+                  >
+                    {t.type === 'render' ? 'Render' : 'Vercel'}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {report && report.keys.length === 0 && !adding && (
               <p className="hint">
                 No keys yet. Add one below and oneroof creates the .env file for you.
@@ -158,7 +207,7 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
                       </button>
                     </div>
                     <div className="secret-meta">
-                      {projectId ? STATUS_LABEL[k.status] : 'Local only'}
+                      {projectId ? statusLabel(k.status, where) : 'Local only'}
                       {projectId && k.readableOnVercel ? ' (readable, lock it)' : ''} · {k.file}
                     </div>
                     {k.warning && <div className="secret-warning">{k.warning}</div>}
@@ -169,13 +218,13 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
 
             {report && report.vercelOnly.length > 0 && (
               <div className="secret-extra">
-                <div className="field-label">Only on Vercel</div>
+                <div className="field-label">Only on {where}</div>
                 {report.vercelOnly.map((key) => (
                   <div key={key} className="secret-row">
                     <code className="secret-key muted">{key}</code>
                     <button
                       className="nodrag secret-remove"
-                      aria-label={`Remove ${key} from Vercel`}
+                      aria-label={`Remove ${key} from ${where}`}
                       onClick={() => void remove(key, true, false)}
                     >
                       ×
@@ -223,30 +272,30 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
 
             {projectId && (
               <div className="secret-target">
-                Syncs to <strong>{vercel?.projectName || 'your Vercel project'}</strong>
+                Syncs to <strong>{targetLabel}</strong>
               </div>
             )}
 
             {!projectId ? (
               <p className="hint hint--todo">
-                Connect to a deployed Vercel block to sync these keys
+                Connect to a set-up Vercel or Render block to sync these keys
               </p>
             ) : busy && busy.startsWith('Saving keys') ? (
-              <div className="status status--busy">Saving keys on Vercel…</div>
+              <div className="status status--busy">Saving keys on {where}…</div>
             ) : toSync.length > 0 ? (
               <button className="nodrag btn btn--primary" onClick={() => void sync()}>
                 {onlyLocking
                   ? `Lock ${toSync.length} key${toSync.length === 1 ? '' : 's'} on Vercel`
-                  : `Add ${toSync.length} key${toSync.length === 1 ? '' : 's'} to Vercel`}
+                  : `Add ${toSync.length} key${toSync.length === 1 ? '' : 's'} to ${where}`}
               </button>
             ) : report && report.keys.length > 0 ? (
-              <div className="status status--ok">Vercel is up to date</div>
+              <div className="status status--ok">{where} is up to date</div>
             ) : null}
 
             {note && (
               <div className="message message--ok">
                 {note}
-                {note.startsWith('Saved on Vercel') && (
+                {note.startsWith('Saved on') && (
                   <button className="nodrag btn-link inline" onClick={redeploy}>
                     Redeploy now
                   </button>

@@ -8,6 +8,8 @@ import { registerCanvasIpc } from './canvas-store'
 import { registerVercelIpc } from './vercel'
 import { registerSecretsIpc } from './secrets'
 import { registerAiIpc } from './ai'
+import { registerRenderIpc } from './render'
+import { registerWiringIpc } from './wiring'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
@@ -64,6 +66,8 @@ app.whenReady().then(() => {
   registerVercelIpc()
   registerSecretsIpc()
   registerAiIpc()
+  registerRenderIpc()
+  registerWiringIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

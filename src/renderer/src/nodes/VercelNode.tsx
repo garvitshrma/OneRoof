@@ -16,7 +16,20 @@ type VercelNodeData = {
   projectName?: string
   projectId?: string
   url?: string
+  // Wiring to a Render backend
+  backendChoice?: 'auto' | 'env' | 'proxy'
+  wiredMode?: 'env' | 'proxy'
+  wiredChoice?: 'auto' | 'env' | 'proxy' // the option that was selected when it was connected
+  wiredUrl?: string
+  wiredKey?: string | null
 }
+type BackendData = { url?: string | null; serviceName?: string }
+
+const CHOICES: Array<{ id: 'auto' | 'env' | 'proxy'; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'env', label: 'Env var' },
+  { id: 'proxy', label: '/api proxy' }
+]
 type VercelNodeType = Node<VercelNodeData, 'vercel'>
 type GithubNodeData = { repoName?: string; repoFullName?: string }
 
@@ -69,6 +82,8 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
   const source = sources.find((n) => n.type === 'github') ?? sources[0]
   const connection = connections.find((c) => c.source === source?.id)
   const github = connection && source?.type === 'github' ? source.data : undefined
+  // A Render block plugged in = this website's backend
+  const backend = sources.find((n) => n.type === 'render')?.data as BackendData | undefined
 
   useEffect(() => {
     window.oneroof.vercel
@@ -251,6 +266,62 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
             {watchError && <p className="hint">Watching deploys: {watchError}</p>}
             {autoNote && <p className="hint">{autoNote}</p>}
             {!data.projectId && <p className="hint">Deploy once to start watching this project.</p>}
+
+            {backend && (
+              <div className="backend-wire">
+                <div className="field-label">
+                  Backend{backend.serviceName ? `: ${backend.serviceName}` : ''}
+                </div>
+                {!backend.url ? (
+                  <p className="hint hint--todo">Set up the Render backend first</p>
+                ) : (
+                  <>
+                    <div
+                      className="segmented segmented--small nodrag"
+                      role="radiogroup"
+                      aria-label="How to connect"
+                    >
+                      {CHOICES.map((c) => (
+                        <button
+                          key={c.id}
+                          role="radio"
+                          aria-checked={(data.backendChoice ?? 'auto') === c.id}
+                          className={(data.backendChoice ?? 'auto') === c.id ? 'is-active' : ''}
+                          onClick={() => updateNodeData(id, { backendChoice: c.id })}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="hint">
+                      {(data.backendChoice ?? 'auto') === 'env'
+                        ? 'Sets an API URL variable (like VITE_API_URL) and redeploys. For sites with a build step.'
+                        : (data.backendChoice ?? 'auto') === 'proxy'
+                          ? 'Forwards /api/* on your site to the backend. Works for any site, no CORS needed.'
+                          : 'Picks an env var for Vite, Next and similar, or the /api proxy for plain sites.'}
+                    </p>
+                    {data.wiredUrl === backend.url &&
+                    (data.wiredChoice ?? data.wiredMode) === (data.backendChoice ?? 'auto') ? (
+                      <div className="status status--ok">
+                        Connected
+                        {data.wiredMode === 'env' ? ` via ${data.wiredKey}` : ' via /api proxy'}
+                      </div>
+                    ) : (
+                      run?.status !== 'running' && (
+                        <button
+                          className="nodrag btn btn--secondary"
+                          onClick={() =>
+                            cmd.run('vercel.connectBackend', { blockId: id }).catch(() => {})
+                          }
+                        >
+                          Connect backend
+                        </button>
+                      )
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {run?.status === 'running' ? (
               <>

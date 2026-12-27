@@ -59,7 +59,40 @@ export function KeyIcon({ size = 15 }: IconProps): React.JSX.Element {
   )
 }
 
-const BLOCK_ICONS = { code: FolderIcon, github: RepoIcon, vercel: DeployIcon, secrets: KeyIcon }
+export function ServerIcon({ size = 15 }: IconProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect
+        x="2.25"
+        y="2.5"
+        width="11.5"
+        height="4.5"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="2.25"
+        y="9"
+        width="11.5"
+        height="4.5"
+        rx="1.2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <circle cx="5" cy="4.75" r="0.9" fill="currentColor" />
+      <circle cx="5" cy="11.25" r="0.9" fill="currentColor" />
+    </svg>
+  )
+}
+
+const BLOCK_ICONS = {
+  code: FolderIcon,
+  github: RepoIcon,
+  vercel: DeployIcon,
+  render: ServerIcon,
+  secrets: KeyIcon
+}
 
 export function BlockIcon({ type, size = 15 }: { type: string; size?: number }): React.JSX.Element {
   const Icon = BLOCK_ICONS[type as keyof typeof BLOCK_ICONS] ?? FolderIcon

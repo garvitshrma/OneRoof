@@ -28,6 +28,27 @@ const api = {
     listModels: () => ipcRenderer.invoke('ai:list-models'),
     plan: (request: unknown) => ipcRenderer.invoke('ai:plan', request)
   },
+  wiring: {
+    detect: (folderPath: string) => ipcRenderer.invoke('wiring:detect', folderPath),
+    writeProxy: (folderPath: string, backendUrl: string) =>
+      ipcRenderer.invoke('wiring:write-proxy', folderPath, backendUrl),
+    setVercelEnv: (projectId: string, key: string, backendUrl: string) =>
+      ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
+  },
+  render: {
+    getUser: () => ipcRenderer.invoke('render:get-user'),
+    setKey: (key: string) => ipcRenderer.invoke('render:set-key', key),
+    signOut: () => ipcRenderer.invoke('render:sign-out'),
+    openKeys: () => ipcRenderer.invoke('render:open-keys'),
+    listServices: () => ipcRenderer.invoke('render:list-services'),
+    getService: (serviceId: string) => ipcRenderer.invoke('render:get-service', serviceId),
+    findService: (name: string) => ipcRenderer.invoke('render:find-service', name),
+    latestDeploy: (serviceId: string) => ipcRenderer.invoke('render:latest-deploy', serviceId),
+    deploy: (serviceId: string) => ipcRenderer.invoke('render:deploy', serviceId),
+    detect: (folderPath: string) => ipcRenderer.invoke('render:detect', folderPath),
+    writeBlueprint: (input: unknown) => ipcRenderer.invoke('render:write-blueprint', input),
+    openBlueprint: (repoUrl: string) => ipcRenderer.invoke('render:open-blueprint', repoUrl)
+  },
   vercel: {
     getUser: () => ipcRenderer.invoke('vercel:get-user'),
     startSignIn: () => ipcRenderer.invoke('vercel:start-sign-in'),

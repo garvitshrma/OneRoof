@@ -1,18 +1,18 @@
 import { useEffect, useRef } from 'react'
 import { BLOCK_LABEL, BLOCK_TYPES, type BlockType } from '../commands'
-import { DeployIcon, FolderIcon, KeyIcon, RepoIcon } from '../nodes/icons'
+import { DeployIcon, FolderIcon, KeyIcon, RepoIcon, ServerIcon } from '../nodes/icons'
 
 const ICON: Record<BlockType, () => React.JSX.Element> = {
   code: () => <FolderIcon />,
   github: () => <RepoIcon />,
   vercel: () => <DeployIcon />,
+  render: () => <ServerIcon />,
   secrets: () => <KeyIcon />
 }
 
 // Slots for blocks we haven't built yet, shown so people know what's coming
 const UPCOMING = [
   { name: 'Supabase', blurb: 'Database and auth' },
-  { name: 'Render', blurb: 'Backends and workers' },
   { name: 'Domain', blurb: 'Your own web address' },
   { name: 'Google sign-in', blurb: 'Login with Google' }
 ]
@@ -21,7 +21,8 @@ const BLURB: Record<BlockType, string> = {
   code: 'A project folder on this computer',
   github: 'Push the code to a GitHub repo',
   vercel: 'Put the repo online',
-  secrets: 'Keys from your .env, synced to Vercel'
+  render: 'Run a backend from the repo (free plan)',
+  secrets: 'Keys from your .env, synced to Vercel or Render'
 }
 
 type Props = {
