@@ -59,6 +59,7 @@ type Service = {
   id: string
   name: string
   type: string
+  createdAt?: string
   repo?: string
   branch?: string
   rootDir?: string
@@ -87,6 +88,24 @@ const slimService = (s: Service): Record<string, unknown> => ({
 async function listServices(): Promise<Service[]> {
   const rows = await renderApi<Array<{ service: Service }>>('/services?limit=100')
   return rows.map((r) => r.service).filter((s) => s.type === 'web_service')
+}
+
+// The web service already deploying a repo, if any (oldest first)
+export async function findServiceForRepo(
+  repoFullName: string
+): Promise<{ id: string; name: string; url: string | null } | null> {
+  if (!readKey()) return null
+  const want = repoFullName.toLowerCase().replace(/\.git$/, '')
+  const match = (await listServices())
+    .filter((s) => {
+      const r = (s.repo ?? '')
+        .toLowerCase()
+        .replace(/\.git$/, '')
+        .replace(/\/+$/, '')
+      return r.endsWith(`/${want}`) || r === want
+    })
+    .sort((a, b) => Date.parse(a.createdAt ?? '') - Date.parse(b.createdAt ?? ''))[0]
+  return match ? { id: match.id, name: match.name, url: match.serviceDetails?.url ?? null } : null
 }
 
 // ───────────── Blueprint (render.yaml) ─────────────
@@ -244,6 +263,10 @@ export function registerRenderIpc(): void {
     })
     return { id: d?.id ?? null }
   })
+
+  ipcMain.handle('render:find-for-repo', (_e, repoFullName: string) =>
+    findServiceForRepo(String(repoFullName)).catch(() => null)
+  )
 
   ipcMain.handle('render:detect', (_e, folderPath: string) => {
     allowed(folderPath)

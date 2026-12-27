@@ -414,7 +414,11 @@ export const renderCreate = defineCommand({
     }
     if (d.serviceId) throw new Error('This block already has a Render service')
 
-    const found = await work(r.id, 'Writing render.yaml…', async () => {
+    const found = await work(r.id, 'Looking for your backend on Render…', async () => {
+      // Already there (made earlier, or by hand)? Link it; write nothing.
+      const already = await window.oneroof.render.findService(d.serviceName!).catch(() => null)
+      if (already) return already
+      setRun(r.id, { status: 'running', message: 'Writing render.yaml…', logs: [] })
       await window.oneroof.render.writeBlueprint({
         folderPath,
         name: d.serviceName!,

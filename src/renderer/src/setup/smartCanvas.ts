@@ -3,7 +3,11 @@ import * as cmd from '../commands'
 import { getCanvas } from '../commands/core'
 import { fitAll, focusBlock, pause } from './camera'
 
-export type ProjectScan = Awaited<ReturnType<typeof window.oneroof.project.scan>>
+type Existing = Awaited<ReturnType<typeof window.oneroof.project.findExisting>>
+// The folder scan, plus what already exists online for its repo
+export type ProjectScan = Awaited<ReturnType<typeof window.oneroof.project.scan>> & {
+  existing?: Existing
+}
 
 // Fields the app fills in by itself while running. A block holding nothing
 // else is still "untouched" and can be cleared away.
@@ -21,11 +25,26 @@ export const toRepoName = (name: string): string =>
 
 // What oneroof will put on the canvas for this folder, in plain words
 export function describePlan(scan: ProjectScan): string[] {
-  const lines = ['Your code, saved to a private GitHub repo']
-  if (scan.website) lines.push(`Your ${scan.website.framework}, online with Vercel`)
+  const ex = scan.existing
+  const lines = [
+    scan.remote
+      ? `Your code, saved to its GitHub repo ${scan.remote.owner}/${scan.remote.repo}`
+      : 'Your code, saved to a private GitHub repo'
+  ]
+  if (scan.website) {
+    lines.push(
+      ex?.vercel
+        ? `Your ${scan.website.framework}, still at ${ex.vercel.url.replace(/^https:\/\//, '')} (your existing Vercel project)`
+        : `Your ${scan.website.framework}, online with Vercel`
+    )
+  }
   if (scan.backend) {
     const where = scan.backend.rootDir ? ` from ${scan.backend.rootDir}/` : ''
-    lines.push(`Your ${scan.backend.framework} backend${where}, running free on Render`)
+    lines.push(
+      ex?.render
+        ? `Your ${scan.backend.framework} backend${where}, on your existing Render service ${ex.render.name}`
+        : `Your ${scan.backend.framework} backend${where}, running free on Render`
+    )
   }
   if (scan.website && scan.backend) lines.push('The website and backend connected to each other')
   if (!scan.website && !scan.backend) {
@@ -51,7 +70,20 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
   const backend = !!scan.backend
   // Keys only matter when something runs online to use them
   const keys = scan.keyCount > 0 && (website || backend)
-  const repo = toRepoName(scan.name)
+  // Reuse what exists: the folder's own GitHub repo, and the Vercel project and
+  // Render service already deploying it, so nothing gets duplicated
+  const repo = scan.remote?.repo ?? toRepoName(scan.name)
+  const vercelName = scan.existing?.vercel?.name ?? toRepoName(repo)
+  const SERVICE = /^[a-z0-9][a-z0-9-]{0,62}$/i
+  const existingService = scan.existing?.render?.name
+  const serviceName =
+    existingService && SERVICE.test(existingService)
+      ? existingService
+      : `${
+          toRepoName(repo)
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+/, '') || 'app'
+        }-api`.slice(0, 60)
 
   return cmd.grouped(`Set up ${scan.name}`, async () => {
     // Clear blocks nobody has touched (like the starter blocks), keep real work
@@ -89,7 +121,11 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
       const v = await cmd.run('canvas.addBlock', { type: 'vercel', position: at(780, 0) })
       vercelId = v.blockId
       await cmd.run('canvas.connect', { from: gh.blockId, to: v.blockId })
-      await cmd.run('canvas.setField', { blockId: v.blockId, field: 'projectName', value: repo })
+      await cmd.run('canvas.setField', {
+        blockId: v.blockId,
+        field: 'projectName',
+        value: vercelName
+      })
       await show(v.blockId)
     }
 
@@ -103,10 +139,7 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
       await cmd.run('canvas.connect', { from: gh.blockId, to: r.blockId })
       const b = scan.backend
       const fields: Record<string, string> = {
-        serviceName: `${repo.replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '') || 'app'}-api`.slice(
-          0,
-          60
-        ),
+        serviceName,
         rootDir: b.rootDir,
         runtime: b.runtime,
         buildCommand: b.buildCommand,

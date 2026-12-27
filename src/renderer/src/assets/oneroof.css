@@ -2348,3 +2348,15 @@ html[data-theme='light'] .live-url { color: var(--blue) !important; }
 html[data-theme='light'] .ai-msg--assistant > p { background: var(--card-hi); }
 html[data-theme='light'] .project-item.is-current,
 html[data-theme='light'] .project-card.is-current { border-color: #a9c0f5; }
+
+/* Ask box before an AI key is added: one clear way to set it up */
+.quick-ask--setup {
+  width: 100%;
+  cursor: pointer;
+  font: 700 13px var(--font);
+  color: var(--ink);
+  text-align: left;
+}
+.quick-ask--setup:hover { border-color: #4a4a52; background: var(--card); }
+.quick-ask--setup span:first-of-type { flex: 1; }
+.quick-ask-hint { flex: none; padding-right: 8px; font-size: 11.5px; color: var(--ink-faint); }

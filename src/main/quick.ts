@@ -198,6 +198,15 @@ function destroyPill(): void {
 }
 
 // ───── Shortcut ─────
+// Ctrl + one letter or number (Cut, Copy, Paste, Save…) belongs to every app;
+// taking it globally would break it everywhere. Ask for Shift or Alt too.
+const CLASHES = /^CommandOrControl\+[A-Z0-9]$/i
+function shortcutProblem(acc: string): string | null {
+  return CLASHES.test(acc)
+    ? `${shortcutLabel(acc)} is used by every app (like Cut or Copy). Add Shift or Alt, like ${shortcutLabel(acc.replace('+', '+Shift+'))}.`
+    : null
+}
+
 function register(acc: string): boolean {
   try {
     return globalShortcut.register(acc, () => toggleQuick('shortcut'))
@@ -285,6 +294,11 @@ export function setupQuick(mainWindow: BrowserWindow): void {
   tray.on('click', showMain)
   buildTrayMenu()
 
+  // An old setting that grabs a shortcut every app needs: back to the default
+  if (shortcutProblem(settings.shortcut)) {
+    settings = { ...settings, shortcut: DEFAULTS.shortcut }
+    saveSettings()
+  }
   if (!register(settings.shortcut) && settings.shortcut !== DEFAULTS.shortcut) {
     settings = { ...settings, shortcut: DEFAULTS.shortcut }
     register(settings.shortcut)
@@ -349,6 +363,10 @@ export function registerQuickIpc(): void {
         itemId: str(msg.itemId, 80),
         approve: msg.approve === true
       })
+    } else if (msg?.type === 'open-ai') {
+      hideQuick()
+      showMain()
+      main.webContents.send('quick:command', { type: 'open-ai' })
     } else if (msg?.type === 'focus') {
       hideQuick()
       showMain()
@@ -369,6 +387,8 @@ export function registerQuickIpc(): void {
         saveSettings()
       }
       if (typeof next.shortcut === 'string' && next.shortcut !== settings.shortcut) {
+        const problem = shortcutProblem(next.shortcut)
+        if (problem) throw new Error(problem)
         const old = settings.shortcut
         globalShortcut.unregister(old)
         if (!register(next.shortcut)) {

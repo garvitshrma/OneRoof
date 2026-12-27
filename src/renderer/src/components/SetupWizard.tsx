@@ -333,7 +333,14 @@ function FolderStep({
     setScan(null)
     setBusy('scan')
     try {
-      setScan(await window.oneroof.project.scan(picked.folderPath))
+      const found: ProjectScan = await window.oneroof.project.scan(picked.folderPath)
+      // Already online? Find its Vercel project and Render service, to reuse them
+      if (found.remote) {
+        found.existing = await window.oneroof.project
+          .findExisting(`${found.remote.owner}/${found.remote.repo}`)
+          .catch(() => undefined)
+      }
+      setScan(found)
     } catch (err) {
       setError(cleanError(err, "Couldn't look inside that folder"))
     } finally {

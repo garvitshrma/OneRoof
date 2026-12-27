@@ -81,12 +81,18 @@ type ProjectScan = {
   } | null
   keyCount: number
   appKind: string | null
+  remote: { owner: string; repo: string } | null
+}
+type ExistingOnline = {
+  vercel?: { id: string; name: string; url: string } | null
+  render?: { id: string; name: string; url: string | null } | null
 }
 
 type QuickToMain =
   | { type: 'ask'; text: string; canvasId?: string }
   | { type: 'ai-decide'; itemId: string; approve: boolean }
   | { type: 'focus'; canvasId?: string; blockId?: string }
+  | { type: 'open-ai' }
 type QuickSettings = { shortcut: string; label: string; pill: boolean; sound: boolean }
 type QuickState = {
   ai?: {
@@ -179,6 +185,7 @@ declare global {
       }
       project: {
         scan: (folderPath: string) => Promise<ProjectScan>
+        findExisting: (repoFullName: string) => Promise<ExistingOnline>
       }
       app: {
         setTheme: (theme: 'dark' | 'light') => void
@@ -276,6 +283,9 @@ declare global {
         openGithubAccess: () => Promise<void>
         rollback: (projectId: string) => Promise<{ createdAt: number; commitMessage?: string }>
         isBehind: (projectId: string) => Promise<boolean>
+        findForRepo: (
+          repoFullName: string
+        ) => Promise<{ id: string; name: string; url: string } | null>
         latestDeployment: (projectId: string) => Promise<{
           id: string
           state: 'QUEUED' | 'INITIALIZING' | 'BUILDING' | 'READY' | 'ERROR' | 'CANCELED'

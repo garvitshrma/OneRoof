@@ -93,7 +93,9 @@ const api = {
     }
   },
   project: {
-    scan: (folderPath: string) => ipcRenderer.invoke('project:scan', folderPath)
+    scan: (folderPath: string) => ipcRenderer.invoke('project:scan', folderPath),
+    findExisting: (repoFullName: string) =>
+      ipcRenderer.invoke('project:find-existing', repoFullName)
   },
   render: {
     getUser: () => ipcRenderer.invoke('render:get-user'),
@@ -119,6 +121,7 @@ const api = {
     deploy: (request: unknown) => ipcRenderer.invoke('vercel:deploy', request),
     openGithubAccess: () => ipcRenderer.invoke('vercel:open-github-access'),
     rollback: (projectId: string) => ipcRenderer.invoke('vercel:rollback', projectId),
+    findForRepo: (repoFullName: string) => ipcRenderer.invoke('vercel:find-for-repo', repoFullName),
     isBehind: (projectId: string) => ipcRenderer.invoke('vercel:is-behind', projectId),
     latestDeployment: (projectId: string) =>
       ipcRenderer.invoke('vercel:latest-deployment', projectId),

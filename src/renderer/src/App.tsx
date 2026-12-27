@@ -42,7 +42,7 @@ import TemplatesPanel from './components/panels/TemplatesPanel'
 import ConnectionsPanel from './components/panels/ConnectionsPanel'
 import SettingsPanel from './components/panels/SettingsPanel'
 import GhostNode from './nodes/GhostNode'
-import { useAi } from './stores/ai'
+import { setOpen, useAi } from './stores/ai'
 import { approve, ghostsFor, reject, send } from './ai/agent'
 import { focusBlock } from './setup/camera'
 import { ConfirmHost } from './components/ConfirmDialog'
@@ -322,6 +322,10 @@ export default function App(): React.JSX.Element {
     () =>
       window.oneroof.quick.onCommand((c) => {
         if (!active) return
+        if (c.type === 'open-ai') {
+          setOpen(true) // the AI chat, where its key and model are set
+          return
+        }
         if (c.type === 'ai-decide') {
           if (c.approve) approve(c.itemId)
           else reject(c.itemId)

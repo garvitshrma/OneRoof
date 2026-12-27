@@ -48,6 +48,7 @@ export default function QuickApp(): React.JSX.Element {
   const [name, setName] = useState<string | null>(null)
   const [hello, setHello] = useState(greeting)
   const [ask, setAsk] = useState('')
+  const [hasAiKey, setHasAiKey] = useState(true)
   const [live, setLive] = useState<Record<string, Live>>({})
   const [openRow, setOpenRow] = useState<string | null>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -117,6 +118,10 @@ export default function QuickApp(): React.JSX.Element {
           )
       }
       window.oneroof.quick.getSettings().then((s) => setShortcut(s.label))
+      window.oneroof.ai
+        .getSettings()
+        .then((s) => setHasAiKey(s.hasKey))
+        .catch(() => {})
       void checkLive()
       setTimeout(() => askBox.current?.focus(), 20)
     })
@@ -205,7 +210,28 @@ export default function QuickApp(): React.JSX.Element {
           </p>
         </div>
 
-        {projects.length > 0 && (
+        {projects.length > 0 && !hasAiKey && (
+          <button
+            className="quick-ask quick-ask--setup"
+            onClick={() => window.oneroof.quick.toMain({ type: 'open-ai' })}
+          >
+            <svg
+              className="quick-ask-icon"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            >
+              <path
+                d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
+                fill="currentColor"
+              />
+            </svg>
+            <span>Add an AI key to ask questions</span>
+            <span className="quick-ask-hint">Free with Groq</span>
+          </button>
+        )}
+        {projects.length > 0 && hasAiKey && (
           <div className="quick-ask">
             <svg
               className="quick-ask-icon"

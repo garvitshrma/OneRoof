@@ -161,7 +161,9 @@ export async function vercelApi<T>(
 type Project = {
   id: string
   name: string
+  createdAt?: number
   link?: { type?: string; org?: string; repo?: string; productionBranch?: string }
+  targets?: { production?: { alias?: string[] } }
 }
 
 type Deployment = {
@@ -198,8 +200,35 @@ const sameRepo = (project: Project, owner: string, repo: string): boolean =>
   project.link.org?.toLowerCase() === owner.toLowerCase() &&
   project.link.repo?.toLowerCase() === repo.toLowerCase()
 
-// Step 1: find or create the project, linked to the GitHub repo (safe to retry)
+// Projects already deploying this repo, oldest first (the original one wins)
+async function projectsForRepo(owner: string, repo: string): Promise<Project[]> {
+  const res = await vercelApi<{ projects?: Project[] }>('/v10/projects', {
+    query: { repoUrl: `https://github.com/${owner}/${repo}`, limit: '20' }
+  })
+  return (res.projects ?? [])
+    .filter((p) => sameRepo(p, owner, repo))
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+}
+
+// The project a repo already has, if any, with the address it's served at
+export async function findProjectForRepo(
+  repoFullName: string
+): Promise<{ id: string; name: string; url: string } | null> {
+  const [owner, repo] = repoFullName.split('/')
+  if (!owner || !repo) return null
+  const found = (await projectsForRepo(owner, repo))[0]
+  if (!found) return null
+  const alias = found.targets?.production?.alias?.[0]
+  return { id: found.id, name: found.name, url: `https://${alias ?? `${found.name}.vercel.app`}` }
+}
+
+// Step 1: find or create the project, linked to the GitHub repo (safe to retry).
+// A repo that already has a project keeps it, whatever the block's name says:
+// same project, same address.
 async function ensureProject(name: string, owner: string, repo: string): Promise<Project> {
+  const forRepo = await projectsForRepo(owner, repo).catch(() => [])
+  if (forRepo[0]) return forRepo[0]
+
   let existing: Project | null = null
   try {
     existing = await vercelApi<Project>(`/v9/projects/${encodeURIComponent(name)}`)
@@ -514,6 +543,9 @@ export function registerVercelIpc(): void {
 
   const deploying = new Set<string>() // simple lock: one deploy per repo at a time
 
+  ipcMain.handle('vercel:find-for-repo', (_e, repoFullName: string) =>
+    findProjectForRepo(String(repoFullName)).catch(() => null)
+  )
   ipcMain.handle('vercel:rollback', (_e, projectId: string) => rollback(String(projectId)))
   ipcMain.handle('vercel:is-behind', (_e, projectId: string) =>
     isBehind(String(projectId)).catch(() => false)

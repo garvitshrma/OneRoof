@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
-import { join, basename } from 'path'
+import { join, basename, dirname } from 'path'
+import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { registerGithubIpc } from './github'
 import { registerPushIpc } from './git-push'
@@ -58,10 +59,43 @@ function createWindow(): BrowserWindow {
   return mainWindow
 }
 
+// The Windows installer (Squirrel) starts oneroof with a flag at install,
+// update and uninstall time, to add or remove the Start menu and desktop
+// shortcuts. Do that and quit, without opening any window.
+function handleInstallerEvent(): boolean {
+  if (process.platform !== 'win32') return false
+  const flag = process.argv[1]
+  if (!flag?.startsWith('--squirrel-')) return false
+  const updateExe = join(dirname(process.execPath), '..', 'Update.exe')
+  const exe = basename(process.execPath)
+  const run = (args: string[]): void => {
+    try {
+      spawn(updateExe, args, { detached: true }).on('close', () => app.quit())
+    } catch {
+      app.quit()
+    }
+  }
+  if (flag === '--squirrel-install' || flag === '--squirrel-updated') {
+    run([`--createShortcut=${exe}`])
+    return true
+  }
+  if (flag === '--squirrel-uninstall') {
+    run([`--removeShortcut=${exe}`])
+    return true
+  }
+  if (flag === '--squirrel-obsolete') {
+    app.quit()
+    return true
+  }
+  return false // --squirrel-firstrun: just open normally
+}
+const installerEvent = handleInstallerEvent()
+
 // One oneroof at a time: opening it again brings the running one forward
-const gotLock = app.requestSingleInstanceLock()
-if (!gotLock) app.quit()
-else app.on('second-instance', () => showMainWindow())
+const gotLock = installerEvent ? false : app.requestSingleInstanceLock()
+if (!gotLock) {
+  if (!installerEvent) app.quit()
+} else app.on('second-instance', () => showMainWindow())
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.

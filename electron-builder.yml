@@ -10,12 +10,18 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+# oneroof is in English: ship only Chromium's English strings (saves ~45 MB)
+electronLanguages:
+  - en-US
+# smaller download, slightly slower build
+compression: maximum
 asarUnpack:
   - resources/**
   - node_modules/@vercel/vc-native-*/**
 win:
   executableName: oneroof
   icon: build/icon.ico
+  target: nsis
 nsis:
   artifactName: OneRoof-Setup.${ext}
   shortcutName: ${productName}
@@ -23,6 +29,17 @@ nsis:
   createDesktopShortcut: always
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
+  # A proper wizard, like Unity's or Blender's: crisp full-colour artwork on
+  # the welcome and finish pages, a header on the others, no GIF anywhere
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  runAfterFinish: true
+  # sharp on scaled screens (see the file); the pictures are drawn at 2x for this
+  include: build/installer.nsh
 mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:

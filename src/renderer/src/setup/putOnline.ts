@@ -135,6 +135,11 @@ export function planSteps(codeId?: string, graph?: { nodes: Node[]; edges: Edge[
       skipReason: async () => {
         const projectId = now<{ projectId?: string }>(vercel.id).projectId
         if (!projectId) return null
+        // Pointing at a duplicate? The repo's original project is the real
+        // one: deploy, which moves this block back to it (same address)
+        const repoName = now<{ repoFullName?: string }>(gh).repoFullName
+        const original = repoName ? await window.oneroof.vercel.findForRepo(repoName) : null
+        if (original && original.id !== projectId) return null
         // After a rollback Vercel stops making new versions live by itself:
         // deploy, which makes the newest one live again
         if (await window.oneroof.vercel.isBehind(projectId)) return null

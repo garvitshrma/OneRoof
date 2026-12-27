@@ -4,6 +4,8 @@ import { basename, join } from 'path'
 import { isPickedFolder } from './folders'
 import { detect as detectBackend } from './render'
 import { detectFrontend } from './wiring'
+import { findProjectForRepo } from './vercel'
+import { findServiceForRepo } from './render'
 
 // Look at a folder once and say what's in it, so oneroof can lay out the right
 // blocks by itself. Reads file names and package.json only. For .env files it
@@ -26,6 +28,22 @@ export type ProjectScan = {
   keyCount: number
   // Not a web project at all (desktop, mobile, game): nothing to host
   appKind: string | null
+  // The GitHub repo this folder is already connected to (git remote "origin")
+  remote: { owner: string; repo: string } | null
+}
+
+// Read .git/config for origin's GitHub address (https or ssh form)
+function gitRemote(folder: string): { owner: string; repo: string } | null {
+  let config: string
+  try {
+    config = readFileSync(join(folder, '.git', 'config'), 'utf8')
+  } catch {
+    return null
+  }
+  const section = /\[remote "origin"\]([^[]*)/.exec(config)?.[1] ?? ''
+  const url = /^\s*url\s*=\s*(.+)$/m.exec(section)?.[1]?.trim() ?? ''
+  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(url)
+  return m ? { owner: m[1], repo: m[2] } : null
 }
 
 const SERVER_DEPS: Record<string, string> = {
@@ -152,7 +170,8 @@ export function scanProject(folder: string): ProjectScan {
       websiteElsewhere: null,
       backend: null,
       keyCount: countKeys(folder),
-      appKind
+      appKind,
+      remote: gitRemote(folder)
     }
   }
   const website = websiteAt(folder)
@@ -172,11 +191,23 @@ export function scanProject(folder: string): ProjectScan {
     websiteElsewhere,
     backend: findBackend(folder, !!website),
     keyCount: countKeys(folder),
-    appKind: null
+    appKind: null,
+    remote: gitRemote(folder)
   }
 }
 
 export function registerScanIpc(): void {
+  // What already exists online for this repo, so setup reuses it instead of
+  // making duplicates. Not signed in somewhere? That part is simply empty.
+  ipcMain.handle('project:find-existing', async (_e, repoFullName: unknown) => {
+    if (typeof repoFullName !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repoFullName)) return {}
+    const [vercel, render] = await Promise.all([
+      findProjectForRepo(repoFullName).catch(() => null),
+      findServiceForRepo(repoFullName).catch(() => null)
+    ])
+    return { vercel, render }
+  })
+
   ipcMain.handle('project:scan', (_e, folderPath: string) => {
     if (!isPickedFolder(folderPath))
       throw new Error('Choose this folder with the folder picker first')
