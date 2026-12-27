@@ -28,10 +28,11 @@ import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
-import PutOnline, { type PutSignal } from './components/PutOnline'
+import PutOnline, { type PutProgress, type PutSignal } from './components/PutOnline'
+import { useRuns } from './stores/runs'
 import AreaNode, { type AreaData } from './nodes/AreaNode'
 import { projectAreas } from './setup/areas'
-import { findChain, isOnline } from './setup/putOnline'
+import { findChain, isOnline, liveLinks } from './setup/putOnline'
 import { bindCamera } from './setup/camera'
 import { buildProjectCanvas, type ProjectScan } from './setup/smartCanvas'
 import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './components/Frame'
@@ -148,7 +149,8 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const [putSignal, setPutSignal] = useState<PutSignal>({ n: 0, codeId: null, auto: false })
   const [busyProject, setBusyProject] = useState<string | null>(null)
   const putProject = useCallback(
-    (codeId: string, auto = false) => setPutSignal((s) => ({ n: s.n + 1, codeId, auto })),
+    (codeId: string, auto = false, message?: string) =>
+      setPutSignal((s) => ({ n: s.n + 1, codeId, auto, message })),
     []
   )
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
@@ -435,6 +437,75 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
       }
     })
   }, [nodes, edges, busyProject, putProject])
+  // The quick tab shows the same projects. Publish them whenever they change,
+  // and run its requests through the same checklist.
+  const areasRef = useRef(areaNodes)
+  const progress = useRef<Record<string, PutProgress>>({})
+  const publishQuick = useCallback(() => {
+    const runs = useRuns.getState().runs
+    const projects = areasRef.current.map((a) => {
+      const d = a.data as unknown as AreaData
+      const p = progress.current[d.codeId]
+      const run = p ? runs[p.blockId] : undefined
+      let website: string | undefined
+      try {
+        website = liveLinks(d.codeId).website
+      } catch {
+        website = undefined
+      }
+      return {
+        codeId: d.codeId,
+        title: d.title,
+        status: d.status,
+        label: d.label,
+        website,
+        progress: p
+          ? {
+              index: p.index,
+              total: p.total,
+              step: p.step,
+              live: p.state === 'running' && run?.status === 'running' ? run.message : undefined,
+              state: p.state,
+              error: p.error
+            }
+          : undefined
+      }
+    })
+    window.oneroof.quick.publish({ projects })
+  }, [])
+  useLayoutEffect(() => {
+    areasRef.current = areaNodes
+  }, [areaNodes])
+  useEffect(() => {
+    publishQuick()
+  }, [areaNodes, publishQuick])
+  useEffect(() => useRuns.subscribe(publishQuick), [publishQuick])
+  const onProgress = useCallback(
+    (p: PutProgress) => {
+      progress.current = { ...progress.current, [p.codeId]: p }
+      publishQuick()
+      // A finished or failed run stays on the quick tab for a while, then clears
+      if (p.state !== 'running') {
+        setTimeout(() => {
+          if (progress.current[p.codeId] === p) {
+            const next = { ...progress.current }
+            delete next[p.codeId]
+            progress.current = next
+            publishQuick()
+          }
+        }, 60_000)
+      }
+    },
+    [publishQuick]
+  )
+  useEffect(
+    () =>
+      window.oneroof.quick.onPut(({ codeId, message }) => {
+        if (findChain(codeId)) putProject(codeId, true, message)
+      }),
+    [putProject]
+  )
+
   const shownNodes = useMemo(
     () => [...areaNodes, ...nodes, ...ghosts.nodes],
     [areaNodes, nodes, ghosts.nodes]
@@ -534,7 +605,13 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           </div>
         )}
         <BlockBoundary name="Put it online">
-          <PutOnline nodes={nodes} edges={edges} signal={putSignal} onBusy={setBusyProject} />
+          <PutOnline
+            nodes={nodes}
+            edges={edges}
+            signal={putSignal}
+            onBusy={setBusyProject}
+            onProgress={onProgress}
+          />
         </BlockBoundary>
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">

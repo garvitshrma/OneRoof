@@ -83,6 +83,25 @@ type ProjectScan = {
   appKind: string | null
 }
 
+type QuickSettings = { shortcut: string; label: string; pill: boolean; sound: boolean }
+type QuickState = {
+  projects: Array<{
+    codeId: string
+    title: string
+    status: 'online' | 'offline' | 'github' | 'busy'
+    label: string
+    website?: string
+    progress?: {
+      index: number
+      total: number
+      step: string
+      live?: string
+      state: 'running' | 'error' | 'done'
+      error?: string
+    }
+  }>
+}
+
 declare global {
   interface Window {
     electron: ElectronAPI
@@ -120,6 +139,25 @@ declare global {
       }
       project: {
         scan: (folderPath: string) => Promise<ProjectScan>
+      }
+      quick: {
+        open: () => void
+        hide: () => void
+        openMain: () => void
+        resize: (height: number) => void
+        publish: (state: QuickState) => void
+        getState: () => Promise<QuickState | null>
+        put: (req: { codeId: string; message?: string }) => void
+        getSettings: () => Promise<QuickSettings>
+        setSettings: (next: {
+          shortcut?: string
+          pill?: boolean
+          sound?: boolean
+        }) => Promise<QuickSettings>
+        onState: (callback: (state: QuickState) => void) => () => void
+        onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' }) => void) => () => void
+        onHidden: (callback: () => void) => () => void
+        onPut: (callback: (req: { codeId: string; message?: string }) => void) => () => void
       }
       wiring: {
         detect: (folderPath: string) => Promise<{

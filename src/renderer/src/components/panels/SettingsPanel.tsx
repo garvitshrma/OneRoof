@@ -1,9 +1,120 @@
+import { useEffect, useState } from 'react'
 import { setOpen } from '../../stores/ai'
 import Panel, { Soon } from './Panel'
+
+// Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
+function toAccelerator(e: KeyboardEvent): string | null {
+  const key = e.key
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(key)) return null
+  const mods: string[] = []
+  if (e.ctrlKey || e.metaKey) mods.push('CommandOrControl')
+  if (e.altKey) mods.push('Alt')
+  if (e.shiftKey) mods.push('Shift')
+  if (mods.length === 0 || (mods.length === 1 && mods[0] === 'Shift')) return null
+  const named: Record<string, string> = {
+    ' ': 'Space',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right'
+  }
+  const k = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+  return [...mods, k].join('+')
+}
+
+function QuickSettings(): React.JSX.Element {
+  const [s, setS] = useState<{
+    shortcut: string
+    label: string
+    pill: boolean
+    sound: boolean
+  } | null>(null)
+  const [listening, setListening] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    window.oneroof.quick.getSettings().then(setS)
+  }, [])
+
+  useEffect(() => {
+    if (!listening) return
+    const onKey = (e: KeyboardEvent): void => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setListening(false)
+        return
+      }
+      const acc = toAccelerator(e)
+      if (!acc) return
+      setListening(false)
+      window.oneroof.quick
+        .setSettings({ shortcut: acc })
+        .then((next) => {
+          setS(next)
+          setError(null)
+        })
+        .catch((err: Error) =>
+          setError(err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+        )
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [listening])
+
+  if (!s) return <></>
+  return (
+    <>
+      <div className="settings-row">
+        <div>
+          <strong>Quick tab shortcut</strong>
+          <span>Opens the quick tab from any app.</span>
+        </div>
+        <button className="btn btn--secondary" onClick={() => setListening(!listening)}>
+          {listening ? 'Press keys…' : s.label}
+        </button>
+      </div>
+      {error && <div className="message message--error">{error}</div>}
+      <div className="settings-row">
+        <div>
+          <strong>Hover pill</strong>
+          <span>
+            A thin bar at the top of your screen. Rest the mouse on it to open the quick tab.
+          </span>
+        </div>
+        <button
+          className={`switch${s.pill ? ' is-on' : ''}`}
+          role="switch"
+          aria-checked={s.pill}
+          aria-label="Hover pill"
+          onClick={() => window.oneroof.quick.setSettings({ pill: !s.pill }).then(setS)}
+        >
+          <i />
+        </button>
+      </div>
+      <div className="settings-row">
+        <div>
+          <strong>Hover sound</strong>
+          <span>A soft blub when your mouse finds the pill.</span>
+        </div>
+        <button
+          className={`switch${s.sound ? ' is-on' : ''}`}
+          role="switch"
+          aria-checked={s.sound}
+          aria-label="Hover sound"
+          onClick={() => window.oneroof.quick.setSettings({ sound: !s.sound }).then(setS)}
+        >
+          <i />
+        </button>
+      </div>
+    </>
+  )
+}
 
 export default function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
   return (
     <Panel title="Settings" onClose={onClose}>
+      <QuickSettings />
       <div className="settings-row">
         <div>
           <strong>AI</strong>
@@ -21,7 +132,6 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }): Rea
       </div>
       <Soon title="Light theme">For daytime work.</Soon>
       <Soon title="Updates">Check for new versions of oneroof and install them in one click.</Soon>
-      <Soon title="Keyboard shortcuts">See and change every shortcut.</Soon>
     </Panel>
   )
 }

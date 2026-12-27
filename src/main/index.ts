@@ -11,10 +11,11 @@ import { registerAiIpc } from './ai'
 import { registerRenderIpc } from './render'
 import { registerWiringIpc } from './wiring'
 import { registerScanIpc } from './scan'
+import { registerQuickIpc, setupQuick, showMainWindow } from './quick'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
     width: 1280,
@@ -53,12 +54,19 @@ function createWindow(): void {
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
+  return mainWindow
 }
+
+// One oneroof at a time: opening it again brings the running one forward
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) app.quit()
+else app.on('second-instance', () => showMainWindow())
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  if (!gotLock) return
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.garvitshrma.oneroof')
 
@@ -79,6 +87,7 @@ app.whenReady().then(() => {
   registerRenderIpc()
   registerWiringIpc()
   registerScanIpc()
+  registerQuickIpc()
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
@@ -97,12 +106,11 @@ app.whenReady().then(() => {
     }
   })
 
-  createWindow()
+  setupQuick(createWindow())
 
   app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // On macOS, clicking the dock icon brings the window back
+    showMainWindow()
   })
 })
 

@@ -11,7 +11,16 @@ import { focusBlock, fitAll } from '../setup/camera'
 
 type Status = 'waiting' | 'running' | 'done' | 'skipped' | 'error'
 type Row = { key: string; label: string; blockId: string; status: Status; detail?: string }
-export type PutSignal = { n: number; codeId: string | null; auto: boolean }
+export type PutSignal = { n: number; codeId: string | null; auto: boolean; message?: string }
+export type PutProgress = {
+  codeId: string
+  index: number
+  total: number
+  step: string
+  blockId: string
+  state: 'running' | 'error' | 'done'
+  error?: string
+}
 
 const toRows = (steps: Step[]): Row[] =>
   steps.map((s) => ({ key: s.key, label: s.label, blockId: s.blockId, status: 'waiting' }))
@@ -20,12 +29,14 @@ export default function PutOnline({
   nodes,
   edges,
   signal,
-  onBusy
+  onBusy,
+  onProgress
 }: {
   nodes: Node[]
   edges: Edge[]
   signal: PutSignal // bump n to open (and with auto, start) for a project
   onBusy: (codeId: string | null) => void
+  onProgress?: (p: PutProgress) => void // for the quick tab
 }): React.JSX.Element | null {
   const [codeId, setCodeId] = useState<string | null>(null)
   const graph = useMemo(() => ({ nodes, edges }), [nodes, edges])
@@ -39,7 +50,7 @@ export default function PutOnline({
   const [failedAt, setFailedAt] = useState<number | null>(null)
   const [finished, setFinished] = useState(false)
   const [message, setMessage] = useState('')
-  const goRef = useRef<(from?: number, id?: string) => Promise<void>>(async () => {})
+  const goRef = useRef<(from?: number, id?: string, note?: string) => Promise<void>>(async () => {})
 
   // A frame's button (or setup) asked for this project
   useEffect(() => {
@@ -51,7 +62,7 @@ export default function PutOnline({
       setFinished(false)
       setFailedAt(null)
       setOpen(true)
-      if (signal.auto) void goRef.current(0, id)
+      if (signal.auto) void goRef.current(0, id, signal.message)
     }, 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signal.n])
@@ -69,7 +80,7 @@ export default function PutOnline({
   const patch = (i: number, p: Partial<Row>): void =>
     setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...p } : r)))
 
-  async function go(from = 0, id = codeId ?? undefined): Promise<void> {
+  async function go(from = 0, id = codeId ?? undefined, noteFromQuick?: string): Promise<void> {
     if (!id) return
     // Fresh plan on a new run; resume the same plan on Try again
     let plan = steps
@@ -82,10 +93,13 @@ export default function PutOnline({
     onBusy(id)
     setFinished(false)
     setFailedAt(null)
-    const note = message.trim()
+    const note = (noteFromQuick ?? message).trim()
+    const report = (p: Omit<PutProgress, 'codeId' | 'total'>): void =>
+      onProgress?.({ ...p, codeId: id, total: plan.length })
     for (let i = from; i < plan.length; i++) {
       const s = plan[i]
       patch(i, { status: 'running', detail: undefined })
+      report({ index: i, step: s.label, blockId: s.blockId, state: 'running' })
       try {
         const why = await s.skipReason().catch(() => null)
         if (why) {
@@ -98,6 +112,13 @@ export default function PutOnline({
         patch(i, { status: 'done' })
       } catch (err) {
         patch(i, { status: 'error', detail: cleanError(err) })
+        report({
+          index: i,
+          step: s.label,
+          blockId: s.blockId,
+          state: 'error',
+          error: cleanError(err)
+        })
         setFailedAt(i)
         setRunning(false)
         onBusy(null)
@@ -105,6 +126,8 @@ export default function PutOnline({
       }
     }
     setMessage('')
+    const last = plan[plan.length - 1]
+    report({ index: plan.length - 1, step: 'Done', blockId: last?.blockId ?? '', state: 'done' })
     setRunning(false)
     onBusy(null)
     setFinished(true)

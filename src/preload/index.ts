@@ -35,6 +35,44 @@ const api = {
     setVercelEnv: (projectId: string, key: string, backendUrl: string) =>
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
+  quick: {
+    open: () => ipcRenderer.send('quick:open'),
+    hide: () => ipcRenderer.send('quick:hide'),
+    openMain: () => ipcRenderer.send('quick:open-main'),
+    resize: (height: number) => ipcRenderer.send('quick:resize', height),
+    publish: (state: unknown) => ipcRenderer.send('quick:publish', state),
+    getState: () => ipcRenderer.invoke('quick:get-state'),
+    put: (req: { codeId: string; message?: string }) => ipcRenderer.send('quick:put', req),
+    getSettings: () => ipcRenderer.invoke('quick:get-settings'),
+    setSettings: (next: { shortcut?: string; pill?: boolean; sound?: boolean }) =>
+      ipcRenderer.invoke('quick:set-settings', next),
+    onState: (callback: (state: unknown) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: unknown): void => callback(state)
+      ipcRenderer.on('quick:state', listener)
+      return () => ipcRenderer.removeListener('quick:state', listener)
+    },
+    onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' }) => void) => {
+      const listener = (
+        _e: Electron.IpcRendererEvent,
+        info: { via: 'shortcut' | 'hover' | 'tray' }
+      ): void => callback(info ?? { via: 'shortcut' })
+      ipcRenderer.on('quick:shown', listener)
+      return () => ipcRenderer.removeListener('quick:shown', listener)
+    },
+    onHidden: (callback: () => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('quick:hidden', listener)
+      return () => ipcRenderer.removeListener('quick:hidden', listener)
+    },
+    onPut: (callback: (req: { codeId: string; message?: string }) => void) => {
+      const listener = (
+        _e: Electron.IpcRendererEvent,
+        req: { codeId: string; message?: string }
+      ): void => callback(req)
+      ipcRenderer.on('quick:put', listener)
+      return () => ipcRenderer.removeListener('quick:put', listener)
+    }
+  },
   project: {
     scan: (folderPath: string) => ipcRenderer.invoke('project:scan', folderPath)
   },
