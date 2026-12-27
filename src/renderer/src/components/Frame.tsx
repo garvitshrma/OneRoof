@@ -3,6 +3,7 @@ import type { Edge, Node } from '@xyflow/react'
 import * as cmd from '../commands'
 import { MODES, setOpen, useAi } from '../stores/ai'
 import Logo from './Logo'
+import type { ProjectsApi } from '../App'
 import { useRuns } from '../stores/runs'
 import {
   ActivityIcon,
@@ -67,12 +68,14 @@ export function TopBar({
   saveState,
   menuOpen,
   onAddClick,
-  onToast
+  onToast,
+  projects
 }: {
   saveState: SaveState
   menuOpen: boolean
   onAddClick: (anchor: DOMRect) => void
   onToast: (text: string, error?: boolean) => void
+  projects: ProjectsApi
 }): React.JSX.Element {
   useSyncExternalStore(cmd.subscribe, cmd.historyVersion)
   const aiOpen = useAi((s) => s.open)
@@ -80,9 +83,51 @@ export function TopBar({
 
   return (
     <header className="topbar">
-      <div className="topbar-title">
-        <h1>My canvas</h1>
-        <span className={`save-state save-state--${saveState}`}>{saveText}</span>
+      <div className="tabs" role="tablist" aria-label="Projects">
+        {projects.open.map((id) => {
+          const item = projects.items.find((i) => i.id === id)
+          const on = id === projects.active
+          return (
+            <div key={id} className={`tab${on ? ' is-active' : ''}`}>
+              <button
+                className="tab-main"
+                role="tab"
+                aria-selected={on}
+                onClick={() => projects.switchTo(id)}
+                title={item?.name}
+              >
+                <span className="tab-name">{item?.name ?? 'Project'}</span>
+                {on && saveState !== 'saved' && (
+                  <span className={`tab-save save-state--${saveState}`}>{saveText}</span>
+                )}
+              </button>
+              {projects.open.length > 1 && (
+                <button
+                  className="tab-close"
+                  aria-label={`Close ${item?.name ?? 'project'}`}
+                  onClick={() => projects.close(id)}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path
+                      d="M2 2l6 6m0-6-6 6"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )
+        })}
+        <button
+          className="tab-new"
+          aria-label="Put a new folder online"
+          data-tip="New project"
+          onClick={() => projects.newProject()}
+        >
+          <PlusIcon />
+        </button>
       </div>
       <div className="topbar-actions">
         <button

@@ -132,10 +132,14 @@ export function planSteps(codeId?: string, graph?: { nodes: Node[]; edges: Edge[
       key: 'website',
       label: 'Put your website online',
       blockId: vercel.id,
-      skipReason: async () =>
-        now<{ projectId?: string }>(vercel.id).projectId
-          ? 'Vercel updates your website after every save'
-          : null,
+      skipReason: async () => {
+        const projectId = now<{ projectId?: string }>(vercel.id).projectId
+        if (!projectId) return null
+        // After a rollback Vercel stops making new versions live by itself:
+        // deploy, which makes the newest one live again
+        if (await window.oneroof.vercel.isBehind(projectId)) return null
+        return 'Vercel updates your website after every save'
+      },
       go: async () => {
         await cmd.run('vercel.deploy', { blockId: vercel.id })
       }

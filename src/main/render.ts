@@ -216,6 +216,27 @@ export function registerRenderIpc(): void {
     }
   })
 
+  // Put the deploy before the live one back. Render keeps auto-deploying, so
+  // the next save goes live as usual.
+  ipcMain.handle('render:rollback', async (_e, serviceId: string) => {
+    const rows = await renderApi<Array<{ deploy: Deploy }>>(
+      `/services/${encodeURIComponent(serviceId)}/deploys?limit=20`
+    )
+    const deploys = rows.map((r) => r.deploy)
+    const liveAt = deploys.findIndex((d) => d.status === 'live')
+    const prev =
+      liveAt >= 0 ? deploys.slice(liveAt + 1).find((d) => d.status === 'deactivated') : undefined
+    if (!prev) throw new Error('There is no earlier working version of this backend to go back to')
+    await renderApi(`/services/${encodeURIComponent(serviceId)}/rollback`, {
+      method: 'POST',
+      body: { deployId: prev.id }
+    })
+    return {
+      createdAt: Date.parse(prev.createdAt),
+      commitMessage: prev.commit?.message?.split('\n')[0] ?? null
+    }
+  })
+
   ipcMain.handle('render:deploy', async (_e, serviceId: string) => {
     const d = await renderApi<Deploy>(`/services/${encodeURIComponent(serviceId)}/deploys`, {
       method: 'POST',

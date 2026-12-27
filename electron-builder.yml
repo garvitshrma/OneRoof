@@ -15,11 +15,14 @@ asarUnpack:
   - node_modules/@vercel/vc-native-*/**
 win:
   executableName: oneroof
+  icon: build/icon.ico
 nsis:
   artifactName: OneRoof-Setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
 mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
@@ -35,7 +38,7 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: electronjs.org
+  maintainer: Garvit Sharma
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}

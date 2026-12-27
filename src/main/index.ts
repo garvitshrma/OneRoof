@@ -13,7 +13,8 @@ import { registerWiringIpc } from './wiring'
 import { registerScanIpc } from './scan'
 import { registerQuickIpc, setupQuick, showMainWindow } from './quick'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import icon from '../../resources/icon.png?asset'
+// The oneroof logo for the window and taskbar (on every system, not just Linux)
+import icon from '../../resources/window.png?asset'
 
 function createWindow(): BrowserWindow {
   // Create the browser window.
@@ -31,7 +32,7 @@ function createWindow(): BrowserWindow {
     ...(process.platform !== 'darwin'
       ? { titleBarOverlay: { color: '#0b0b0c', symbolColor: '#cfcfd4', height: 48 } }
       : { trafficLightPosition: { x: 16, y: 17 } }),
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform !== 'darwin' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
@@ -88,6 +89,21 @@ app.whenReady().then(() => {
   registerWiringIpc()
   registerScanIpc()
   registerQuickIpc()
+
+  // The window's own colours (title bar buttons, background) follow the theme
+  ipcMain.on('app:theme', (e, theme: unknown) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (!win) return
+    const light = theme === 'light'
+    win.setBackgroundColor(light ? '#f4f4f6' : '#0b0b0c')
+    if (process.platform !== 'darwin') {
+      win.setTitleBarOverlay({
+        color: light ? '#f4f4f6' : '#0b0b0c',
+        symbolColor: light ? '#3a3a42' : '#cfcfd4',
+        height: 48
+      })
+    }
+  })
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))

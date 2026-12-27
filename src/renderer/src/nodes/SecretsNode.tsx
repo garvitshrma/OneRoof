@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { confirmDialog } from '../components/confirm'
 import { Handle, Position, useNodeConnections, useNodesData, type Node } from '@xyflow/react'
 import { KeyIcon } from './icons'
 import * as cmd from '../commands'
@@ -131,7 +132,13 @@ export default function SecretsNode({ id }: { id: string }): React.JSX.Element {
 
   async function remove(key: string, onVercel: boolean, local: boolean): Promise<void> {
     const places = [local && 'your .env file', onVercel && where].filter(Boolean).join(' and ')
-    if (!window.confirm(`Remove ${key} from ${places}?`)) return
+    const yes = await confirmDialog({
+      title: `Remove ${key}?`,
+      body: `It will be removed from ${places}. Your app stops seeing it after its next deploy.`,
+      confirmLabel: 'Remove key',
+      danger: true
+    })
+    if (!yes) return
     await act(cmd.run('secrets.remove', { blockId: id, key, local, vercel: onVercel, target }))
   }
 

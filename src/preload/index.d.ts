@@ -83,10 +83,37 @@ type ProjectScan = {
   appKind: string | null
 }
 
+type QuickToMain =
+  | { type: 'ask'; text: string; canvasId?: string }
+  | { type: 'ai-decide'; itemId: string; approve: boolean }
+  | { type: 'focus'; canvasId?: string; blockId?: string }
 type QuickSettings = { shortcut: string; label: string; pill: boolean; sound: boolean }
 type QuickState = {
+  ai?: {
+    canvasId: string
+    project: string
+    thinking: boolean
+    question?: string
+    reply?: {
+      itemId: string
+      text: string
+      error?: boolean
+      plan?: {
+        state: string
+        approved: boolean
+        steps: Array<{ label: string; status: string; error?: string }>
+      }
+    }
+  }
   projects: Array<{
     codeId: string
+    canvasId?: string
+    folderPath?: string
+    vercelProjectId?: string
+    renderServiceId?: string
+    websiteBlockId?: string
+    backendBlockId?: string
+    hasSecrets?: boolean
     title: string
     status: 'online' | 'offline' | 'github' | 'busy'
     label: string
@@ -102,6 +129,14 @@ type QuickState = {
   }>
 }
 
+type QuickProject = QuickState['projects'][number]
+type CanvasMeta = { name?: string; summary?: QuickProject[] }
+type CanvasList = {
+  items: Array<{ id: string; name: string; updatedAt: number; summary?: QuickProject[] }>
+  open: string[]
+  active: string | null
+}
+
 declare global {
   interface Window {
     electron: ElectronAPI
@@ -111,9 +146,14 @@ declare global {
         folderPath: string
       ) => Promise<{ exists: boolean; isGitRepo: boolean; allowed: boolean }>
       canvas: {
-        load: () => Promise<SavedCanvas | null>
-        save: (canvas: SavedCanvas) => Promise<void>
-        saveNow: (canvas: SavedCanvas) => void
+        list: () => Promise<CanvasList>
+        load: (id: string) => Promise<SavedCanvas | null>
+        create: (name: string) => Promise<{ id: string; name: string }>
+        setTabs: (tabs: { open: string[]; active: string | null }) => Promise<void>
+        rename: (id: string, name: string) => Promise<void>
+        remove: (id: string) => Promise<void>
+        save: (id: string, canvas: SavedCanvas, meta?: CanvasMeta) => Promise<void>
+        saveNow: (id: string, canvas: SavedCanvas, meta?: CanvasMeta) => void
       }
       ai: {
         getSettings: () => Promise<AiSettings>
@@ -140,6 +180,9 @@ declare global {
       project: {
         scan: (folderPath: string) => Promise<ProjectScan>
       }
+      app: {
+        setTheme: (theme: 'dark' | 'light') => void
+      }
       quick: {
         open: () => void
         hide: () => void
@@ -147,7 +190,9 @@ declare global {
         resize: (height: number) => void
         publish: (state: QuickState) => void
         getState: () => Promise<QuickState | null>
-        put: (req: { codeId: string; message?: string }) => void
+        put: (req: { codeId: string; message?: string; canvasId?: string }) => void
+        toMain: (msg: QuickToMain) => void
+        onCommand: (callback: (cmd: QuickToMain) => void) => () => void
         getSettings: () => Promise<QuickSettings>
         setSettings: (next: {
           shortcut?: string
@@ -157,7 +202,9 @@ declare global {
         onState: (callback: (state: QuickState) => void) => () => void
         onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' }) => void) => () => void
         onHidden: (callback: () => void) => () => void
-        onPut: (callback: (req: { codeId: string; message?: string }) => void) => () => void
+        onPut: (
+          callback: (req: { codeId: string; message?: string; canvasId?: string }) => void
+        ) => () => void
       }
       wiring: {
         detect: (folderPath: string) => Promise<{
@@ -184,6 +231,9 @@ declare global {
           commitSha: string | null
         } | null>
         deploy: (serviceId: string) => Promise<{ id: string | null }>
+        rollback: (
+          serviceId: string
+        ) => Promise<{ createdAt: number; commitMessage: string | null }>
         detect: (folderPath: string) => Promise<{
           rootDir: string
           runtime: 'node' | 'python' | null
@@ -224,6 +274,8 @@ declare global {
           commitSha?: string
         }) => Promise<{ projectId: string; projectName: string; url: string }>
         openGithubAccess: () => Promise<void>
+        rollback: (projectId: string) => Promise<{ createdAt: number; commitMessage?: string }>
+        isBehind: (projectId: string) => Promise<boolean>
         latestDeployment: (projectId: string) => Promise<{
           id: string
           state: 'QUEUED' | 'INITIALIZING' | 'BUILDING' | 'READY' | 'ERROR' | 'CANCELED'

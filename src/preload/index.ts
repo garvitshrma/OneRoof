@@ -6,9 +6,17 @@ const api = {
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   folderInfo: (folderPath: string) => ipcRenderer.invoke('folder:info', folderPath),
   canvas: {
-    load: () => ipcRenderer.invoke('canvas:load'),
-    save: (canvas: unknown) => ipcRenderer.invoke('canvas:save', canvas),
-    saveNow: (canvas: unknown) => ipcRenderer.send('canvas:save-now', canvas)
+    list: () => ipcRenderer.invoke('canvas:list'),
+    load: (id: string) => ipcRenderer.invoke('canvas:load', id),
+    create: (name: string) => ipcRenderer.invoke('canvas:create', name),
+    setTabs: (tabs: { open: string[]; active: string | null }) =>
+      ipcRenderer.invoke('canvas:set-tabs', tabs),
+    rename: (id: string, name: string) => ipcRenderer.invoke('canvas:rename', id, name),
+    remove: (id: string) => ipcRenderer.invoke('canvas:delete', id),
+    save: (id: string, canvas: unknown, meta?: { name?: string; summary?: unknown[] }) =>
+      ipcRenderer.invoke('canvas:save', id, canvas, meta),
+    saveNow: (id: string, canvas: unknown, meta?: { name?: string; summary?: unknown[] }) =>
+      ipcRenderer.send('canvas:save-now', id, canvas, meta)
   },
   secrets: {
     scan: (folder: string, projectId?: string) =>
@@ -35,6 +43,9 @@ const api = {
     setVercelEnv: (projectId: string, key: string, backendUrl: string) =>
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
+  app: {
+    setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme)
+  },
   quick: {
     open: () => ipcRenderer.send('quick:open'),
     hide: () => ipcRenderer.send('quick:hide'),
@@ -42,7 +53,15 @@ const api = {
     resize: (height: number) => ipcRenderer.send('quick:resize', height),
     publish: (state: unknown) => ipcRenderer.send('quick:publish', state),
     getState: () => ipcRenderer.invoke('quick:get-state'),
-    put: (req: { codeId: string; message?: string }) => ipcRenderer.send('quick:put', req),
+    put: (req: { codeId: string; message?: string; canvasId?: string }) =>
+      ipcRenderer.send('quick:put', req),
+    toMain: (msg: Record<string, unknown>) => ipcRenderer.send('quick:to-main', msg),
+    onCommand: (callback: (cmd: Record<string, unknown>) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, c: Record<string, unknown>): void =>
+        callback(c)
+      ipcRenderer.on('quick:command', listener)
+      return () => ipcRenderer.removeListener('quick:command', listener)
+    },
     getSettings: () => ipcRenderer.invoke('quick:get-settings'),
     setSettings: (next: { shortcut?: string; pill?: boolean; sound?: boolean }) =>
       ipcRenderer.invoke('quick:set-settings', next),
@@ -64,7 +83,7 @@ const api = {
       ipcRenderer.on('quick:hidden', listener)
       return () => ipcRenderer.removeListener('quick:hidden', listener)
     },
-    onPut: (callback: (req: { codeId: string; message?: string }) => void) => {
+    onPut: (callback: (req: { codeId: string; message?: string; canvasId?: string }) => void) => {
       const listener = (
         _e: Electron.IpcRendererEvent,
         req: { codeId: string; message?: string }
@@ -86,6 +105,7 @@ const api = {
     findService: (name: string) => ipcRenderer.invoke('render:find-service', name),
     latestDeploy: (serviceId: string) => ipcRenderer.invoke('render:latest-deploy', serviceId),
     deploy: (serviceId: string) => ipcRenderer.invoke('render:deploy', serviceId),
+    rollback: (serviceId: string) => ipcRenderer.invoke('render:rollback', serviceId),
     detect: (folderPath: string) => ipcRenderer.invoke('render:detect', folderPath),
     writeBlueprint: (input: unknown) => ipcRenderer.invoke('render:write-blueprint', input),
     openBlueprint: (repoUrl: string) => ipcRenderer.invoke('render:open-blueprint', repoUrl)
@@ -98,6 +118,8 @@ const api = {
     signOut: () => ipcRenderer.invoke('vercel:sign-out'),
     deploy: (request: unknown) => ipcRenderer.invoke('vercel:deploy', request),
     openGithubAccess: () => ipcRenderer.invoke('vercel:open-github-access'),
+    rollback: (projectId: string) => ipcRenderer.invoke('vercel:rollback', projectId),
+    isBehind: (projectId: string) => ipcRenderer.invoke('vercel:is-behind', projectId),
     latestDeployment: (projectId: string) =>
       ipcRenderer.invoke('vercel:latest-deployment', projectId),
     onDeployProgress: (

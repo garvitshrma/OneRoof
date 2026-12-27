@@ -6,6 +6,7 @@ import App from './App'
 import QuickApp from './quick/QuickApp'
 import PillApp from './quick/PillApp'
 import CatchApp from './quick/CatchApp'
+import { startTheme } from './theme'
 
 // One page, three windows: the app, the quick tab and the hover pill
 const view = window.location.hash.replace('#', '')
@@ -19,6 +20,9 @@ document.documentElement.classList.add(
       ? 'os-mac'
       : 'os-other'
 )
+
+// The app follows the chosen theme; the quick tab and its fog stay dark
+if (view !== 'quick' && view !== 'pill' && view !== 'catch') startTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

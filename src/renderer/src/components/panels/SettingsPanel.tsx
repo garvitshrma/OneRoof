@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { setOpen } from '../../stores/ai'
+import { setThemeChoice, themeChoice, type ThemeChoice } from '../../theme'
 import Panel, { Soon } from './Panel'
 
 // Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
@@ -20,6 +21,41 @@ function toAccelerator(e: KeyboardEvent): string | null {
   }
   const k = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
   return [...mods, k].join('+')
+}
+
+function ThemeRow(): React.JSX.Element {
+  const [choice, setChoice] = useState<ThemeChoice>(themeChoice)
+  const pick = (c: ThemeChoice): void => {
+    setChoice(c)
+    setThemeChoice(c)
+  }
+  return (
+    <div className="settings-row settings-row--stack">
+      <div>
+        <strong>Theme</strong>
+        <span>The quick tab stays dark either way.</span>
+      </div>
+      <div className="segmented" role="radiogroup" aria-label="Theme">
+        {(
+          [
+            ['dark', 'Dark'],
+            ['light', 'Light'],
+            ['system', 'Match Windows']
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={choice === id}
+            className={choice === id ? 'is-active' : ''}
+            onClick={() => pick(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function QuickSettings(): React.JSX.Element {
@@ -124,13 +160,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }): Rea
           Open AI
         </button>
       </div>
-      <div className="settings-row">
-        <div>
-          <strong>Theme</strong>
-          <span>Dark</span>
-        </div>
-      </div>
-      <Soon title="Light theme">For daytime work.</Soon>
+      <ThemeRow />
       <Soon title="Updates">Check for new versions of oneroof and install them in one click.</Soon>
     </Panel>
   )

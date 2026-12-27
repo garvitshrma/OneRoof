@@ -266,6 +266,51 @@ function bestUrl(deployment: Deployment): string {
   return `https://${aliases[0] ?? deployment.url}`
 }
 
+// --- Which deployment is live, rollbacks, and bringing the newest back ---
+
+async function servingId(projectId: string): Promise<string | null> {
+  const p = await vercelApi<{ targets?: { production?: { id?: string } } }>(
+    `/v9/projects/${encodeURIComponent(projectId)}`
+  )
+  return p.targets?.production?.id ?? null
+}
+
+async function readyProduction(projectId: string): Promise<ListedDeployment[]> {
+  const { deployments } = await vercelApi<{ deployments: ListedDeployment[] }>('/v6/deployments', {
+    query: { projectId, limit: '10', target: 'production', state: 'READY' }
+  })
+  return [...(deployments ?? [])].sort((a, b) => b.created - a.created)
+}
+
+// After a rollback Vercel stops making new deploys live by itself; promoting
+// one makes it live and turns that back on
+async function promote(projectId: string, deploymentId: string): Promise<void> {
+  await vercelApi(
+    `/v10/projects/${encodeURIComponent(projectId)}/promote/${encodeURIComponent(deploymentId)}`,
+    { method: 'POST', body: {} }
+  )
+}
+
+// Put the version before the live one back online. (On the free plan Vercel
+// only goes back one step.)
+async function rollback(projectId: string): Promise<{ createdAt: number; commitMessage?: string }> {
+  const [current, ready] = await Promise.all([servingId(projectId), readyProduction(projectId)])
+  const live = ready.find((d) => d.uid === current) ?? ready[0]
+  const prev = live ? ready.find((d) => d.created < live.created) : undefined
+  if (!prev) throw new Error('There is no earlier working version of this website to go back to')
+  await vercelApi(
+    `/v1/projects/${encodeURIComponent(projectId)}/rollback/${encodeURIComponent(prev.uid)}`,
+    { method: 'POST', body: {} }
+  )
+  return { createdAt: prev.created, commitMessage: prev.meta?.githubCommitMessage?.split('\n')[0] }
+}
+
+// Is an older version live while a newer working one exists? (after a rollback)
+async function isBehind(projectId: string): Promise<boolean> {
+  const [current, ready] = await Promise.all([servingId(projectId), readyProduction(projectId)])
+  return !!current && !!ready[0] && ready[0].uid !== current
+}
+
 async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployResult> {
   const [owner, repo] = req.repoFullName.split('/')
   if (!owner || !repo) throw new Error('Push this project to GitHub first')
@@ -300,6 +345,7 @@ async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployR
   // Watch the build by polling (a server-less app can't receive webhooks)
   const deadline = Date.now() + 15 * 60 * 1000
   let lastState = ''
+  let readySince = 0
   while (Date.now() < deadline) {
     await sleep(3000)
     const d = await vercelApi<Deployment>(`/v13/deployments/${created.id}`)
@@ -310,8 +356,21 @@ async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployR
       const detail = logs.length ? `\n${logs.slice(-3).join('\n')}` : ''
       throw new Error(`${d.errorMessage || STATE_LABEL[d.readyState]}${detail}`)
     }
-    if (d.readyState === 'READY' && (d.aliasAssigned || Date.now() > deadline - 14 * 60 * 1000)) {
+    if (d.readyState === 'READY' && d.aliasAssigned) {
       return { projectId: project.id, projectName: project.name, url: bestUrl(d) }
+    }
+    if (d.readyState === 'READY') {
+      readySince ||= Date.now()
+      // Built but not made live: usually because of an earlier rollback.
+      // Your newest save should be what's online, so make it live.
+      if (Date.now() - readySince > 8000) {
+        try {
+          if ((await servingId(project.id)) !== d.id) await promote(project.id, d.id)
+        } catch {
+          // couldn't promote; the site still works on its deployment URL
+        }
+        return { projectId: project.id, projectName: project.name, url: bestUrl(d) }
+      }
     }
     if (d.readyState !== lastState || logs.length) {
       lastState = d.readyState
@@ -455,6 +514,10 @@ export function registerVercelIpc(): void {
 
   const deploying = new Set<string>() // simple lock: one deploy per repo at a time
 
+  ipcMain.handle('vercel:rollback', (_e, projectId: string) => rollback(String(projectId)))
+  ipcMain.handle('vercel:is-behind', (_e, projectId: string) =>
+    isBehind(String(projectId)).catch(() => false)
+  )
   ipcMain.handle('vercel:deploy', async (event, req: DeployRequest) => {
     if (deploying.has(req.repoFullName)) throw new Error('This project is already deploying')
     deploying.add(req.repoFullName)

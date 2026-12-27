@@ -64,6 +64,15 @@ export async function grouped<T>(label: string, fn: () => Promise<T>): Promise<T
   }
 }
 
+// Each project canvas has its own history: switching starts fresh
+export function clearHistory(): void {
+  undoStack.length = 0
+  redoStack.length = 0
+  group = null
+  collecting = null
+  changed()
+}
+
 export function undo(): string | null {
   const step = undoStack.pop()
   if (!step) return null

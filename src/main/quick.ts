@@ -12,7 +12,8 @@ import {
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
-import icon from '../../resources/icon.png?asset'
+// 16px tray icon; Electron picks tray@2x.png by itself on high-DPI screens
+import trayIcon from '../../resources/tray.png?asset'
 import { writeJsonAtomic } from './storage'
 
 // The quick tab: a tray icon, a global shortcut and a thin hover pill at the
@@ -279,7 +280,7 @@ export function setupQuick(mainWindow: BrowserWindow): void {
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
 
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 16, height: 16 }))
+  tray = new Tray(nativeImage.createFromPath(trayIcon))
   tray.setToolTip('oneroof')
   tray.on('click', showMain)
   buildTrayMenu()
@@ -322,11 +323,41 @@ export function registerQuickIpc(): void {
   ipcMain.handle('quick:get-state', () => lastState)
 
   // The panel asks; only the main window does the work
-  ipcMain.on('quick:put', (e, req: { codeId?: unknown; message?: unknown }) => {
+  ipcMain.on('quick:put', (e, req: { codeId?: unknown; message?: unknown; canvasId?: unknown }) => {
     if (!alive(quick) || e.sender !== quick.webContents || !main) return
     if (typeof req?.codeId !== 'string') return
     const message = typeof req.message === 'string' ? req.message.slice(0, 200) : undefined
-    main.webContents.send('quick:put', { codeId: req.codeId, message })
+    const canvasId = typeof req.canvasId === 'string' ? req.canvasId : undefined
+    main.webContents.send('quick:put', { codeId: req.codeId, message, canvasId })
+  })
+
+  // Other requests from the panel for the main window: ask the AI, decide on
+  // its plan, or open a project (and a block) in oneroof
+  ipcMain.on('quick:to-main', (e, msg: { type?: unknown } & Record<string, unknown>) => {
+    if (!alive(quick) || e.sender !== quick.webContents || !main) return
+    const str = (v: unknown, max = 2000): string | undefined =>
+      typeof v === 'string' ? v.slice(0, max) : undefined
+    if (msg?.type === 'ask' && str(msg.text)) {
+      main.webContents.send('quick:command', {
+        type: 'ask',
+        text: str(msg.text, 1000),
+        canvasId: str(msg.canvasId, 40)
+      })
+    } else if (msg?.type === 'ai-decide' && str(msg.itemId)) {
+      main.webContents.send('quick:command', {
+        type: 'ai-decide',
+        itemId: str(msg.itemId, 80),
+        approve: msg.approve === true
+      })
+    } else if (msg?.type === 'focus') {
+      hideQuick()
+      showMain()
+      main.webContents.send('quick:command', {
+        type: 'focus',
+        canvasId: str(msg.canvasId, 40),
+        blockId: str(msg.blockId, 80)
+      })
+    }
   })
 
   ipcMain.handle('quick:get-settings', () => publicSettings())

@@ -59,6 +59,7 @@ export { listenForProgress, cleanError, cancelWaiting } from './world'
 export {
   undo,
   redo,
+  clearHistory,
   grouped,
   record,
   canUndo,

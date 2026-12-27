@@ -43,7 +43,10 @@ import ConnectionsPanel from './components/panels/ConnectionsPanel'
 import SettingsPanel from './components/panels/SettingsPanel'
 import GhostNode from './nodes/GhostNode'
 import { useAi } from './stores/ai'
-import { ghostsFor } from './ai/agent'
+import { approve, ghostsFor, reject, send } from './ai/agent'
+import { focusBlock } from './setup/camera'
+import { ConfirmHost } from './components/ConfirmDialog'
+import { useTheme } from './theme'
 
 // Each block is wrapped so a crash in one can't blank the whole canvas
 const nodeTypes = {
@@ -55,14 +58,6 @@ const nodeTypes = {
   ghost: GhostNode,
   area: AreaNode
 }
-
-const initialNodes: Node[] = [
-  { id: 'code-1', type: 'code', position: { x: 80, y: 200 }, data: {} },
-  { id: 'github-1', type: 'github', position: { x: 460, y: 160 }, data: {} },
-  { id: 'vercel-1', type: 'vercel', position: { x: 840, y: 180 }, data: {} },
-  { id: 'secrets-1', type: 'secrets', position: { x: 460, y: 520 }, data: {} }
-]
-const initialEdges: Edge[] = []
 
 // Mini-map dots use each block's type colour
 const minimapColor = (node: Node): string =>
@@ -106,22 +101,272 @@ function serialize(nodes: Node[], edges: Edge[], viewport?: Viewport): SavedCanv
   }
 }
 
-export default function App(): React.JSX.Element {
-  // undefined = still loading, null = nothing saved yet
-  const [saved, setSaved] = useState<SavedCanvas | null | undefined>(undefined)
+// Something a canvas should do as soon as it opens (after a switch)
+export type Pending =
+  | { kind: 'put'; codeId: string; message?: string }
+  | { kind: 'build'; folderPath: string; scan: ProjectScan; goOnline: boolean }
+  | { kind: 'setup' }
+  | { kind: 'ask'; text: string }
+  | { kind: 'focus'; blockId?: string }
 
-  useEffect(() => {
-    window.oneroof.canvas
-      .load()
-      .then(setSaved)
-      .catch(() => setSaved(null))
+type CanvasList = Awaited<ReturnType<typeof window.oneroof.canvas.list>>
+type QuickProject = NonNullable<
+  Awaited<ReturnType<typeof window.oneroof.quick.getState>>
+>['projects'][number]
+
+export type ProjectsApi = {
+  items: CanvasList['items']
+  open: string[]
+  active: string
+  switchTo: (id: string) => void
+  close: (id: string) => void
+  newProject: () => void
+  remove: (id: string) => void
+  rename: (id: string, name: string) => void
+}
+
+const anyRunning = (): boolean =>
+  Object.values(useRuns.getState().runs).some((r) => r?.status === 'running')
+
+// The shell: one canvas per project, opened as tabs. Only the canvas in front
+// is loaded; the others wait on disk (with a small summary for the quick tab).
+export default function App(): React.JSX.Element {
+  const [list, setList] = useState<CanvasList | null>(null)
+  const [active, setActive] = useState<{ id: string; saved: SavedCanvas | null } | null>(null)
+  const [pending, setPending] = useState<Pending | null>(null)
+  // Work for the canvas that's already open (from the quick tab)
+  const [request, setRequest] = useState<{ n: number; job: Pending | null }>({ n: 0, job: null })
+  const runHere = useCallback((job: Pending) => setRequest((r) => ({ n: r.n + 1, job })), [])
+  const [notice, setNotice] = useState<string | null>(null)
+  const live = useRef<QuickProject[]>([])
+
+  const refresh = useCallback(async (): Promise<CanvasList> => {
+    const l = await window.oneroof.canvas.list()
+    setList(l)
+    return l
   }, [])
 
-  if (saved === undefined) return <div className="app" />
-  // The provider lets Canvas itself use React Flow hooks (screen → canvas positions)
+  const open = useCallback(async (id: string, then?: Pending) => {
+    const saved = await window.oneroof.canvas.load(id).catch(() => null)
+    // A fresh start for the new canvas: its own undo history and progress
+    cmd.clearHistory()
+    useRuns.setState({ runs: {}, notes: {}, fastUntil: {} })
+    useAi.setState({ items: [] })
+    setPending(then ?? null)
+    setActive({ id, saved })
+  }, [])
+
+  // First load: list the canvases (making the first one if there are none)
+  useEffect(() => {
+    void (async () => {
+      let l = await window.oneroof.canvas.list()
+      if (l.items.length === 0) {
+        await window.oneroof.canvas.create('New project')
+        l = await window.oneroof.canvas.list()
+      }
+      setList(l)
+      await open(l.active ?? l.open[0] ?? l.items[0].id)
+    })()
+  }, [open])
+
+  const say = useCallback((text: string) => {
+    setNotice(text)
+    setTimeout(() => setNotice((n) => (n === text ? null : n)), 3500)
+  }, [])
+
+  const switchTo = useCallback(
+    async (id: string, then?: Pending) => {
+      if (!list || active?.id === id) {
+        if (then) setPending(then)
+        return
+      }
+      if (anyRunning()) {
+        say('Wait for the current step to finish before switching projects.')
+        return
+      }
+      const openTabs = list.open.includes(id) ? list.open : [...list.open, id]
+      await window.oneroof.canvas.setTabs({ open: openTabs, active: id })
+      await refresh()
+      await open(id, then)
+    },
+    [list, active, open, refresh, say]
+  )
+
+  const newProject = useCallback(
+    async (then?: Pending) => {
+      if (anyRunning()) {
+        say('Wait for the current step to finish before starting a new project.')
+        return
+      }
+      const made = await window.oneroof.canvas.create('New project')
+      await refresh()
+      await open(made.id, then ?? { kind: 'setup' })
+    },
+    [open, refresh, say]
+  )
+
+  const close = useCallback(
+    async (id: string) => {
+      if (!list || list.open.length <= 1) return
+      const openTabs = list.open.filter((x) => x !== id)
+      if (active?.id === id) {
+        if (anyRunning()) {
+          say('Wait for the current step to finish before closing this project.')
+          return
+        }
+        const next = openTabs[Math.max(0, list.open.indexOf(id) - 1)] ?? openTabs[0]
+        await window.oneroof.canvas.setTabs({ open: openTabs, active: next })
+        await refresh()
+        await open(next)
+      } else {
+        await window.oneroof.canvas.setTabs({ open: openTabs, active: active?.id ?? null })
+        await refresh()
+      }
+    },
+    [list, active, open, refresh, say]
+  )
+
+  const remove = useCallback(
+    async (id: string) => {
+      if (!list) return
+      if (active?.id === id && anyRunning()) {
+        say('Wait for the current step to finish first.')
+        return
+      }
+      await window.oneroof.canvas.remove(id)
+      const l = await refresh()
+      if (l.items.length === 0) {
+        await newProject()
+      } else if (active?.id === id) {
+        const next = l.active ?? l.items[0].id
+        if (!l.open.includes(next))
+          await window.oneroof.canvas.setTabs({ open: [next], active: next })
+        await refresh()
+        await open(next)
+      }
+    },
+    [list, active, open, refresh, newProject, say]
+  )
+
+  const rename = useCallback(
+    async (id: string, name: string) => {
+      await window.oneroof.canvas.rename(id, name)
+      await refresh()
+    },
+    [refresh]
+  )
+
+  // The quick tab lists every project: the open canvas live, the rest from
+  // the summary saved with each canvas
+  const publish = useCallback(() => {
+    if (!list || !active) return
+    const others = list.items
+      .filter((i) => i.id !== active.id)
+      .flatMap((i) => (i.summary ?? []).map((p) => ({ ...p, canvasId: i.id, progress: undefined })))
+    const mine = live.current.map((p) => ({ ...p, canvasId: active.id }))
+    // The AI chat of the open canvas, for the quick tab's Ask box
+    const ai = useAi.getState()
+    const lastUser = ai.items.map((i) => i.role).lastIndexOf('user')
+    const reply = [...ai.items].reverse().find((i) => i.role === 'assistant')
+    const replyAt = reply ? ai.items.indexOf(reply) : -1
+    window.oneroof.quick.publish({
+      projects: [...mine, ...others],
+      ai: {
+        canvasId: active.id,
+        project: list.items.find((i) => i.id === active.id)?.name ?? 'this project',
+        thinking: ai.thinking,
+        question: lastUser >= 0 ? ai.items[lastUser].text : undefined,
+        reply:
+          reply && replyAt > lastUser
+            ? {
+                itemId: reply.id,
+                text: reply.text,
+                error: reply.error,
+                plan: reply.plan && {
+                  state: reply.plan.state,
+                  approved: reply.plan.approved,
+                  steps: reply.plan.steps.map((s) => ({
+                    label: s.label,
+                    status: s.status,
+                    error: s.error
+                  }))
+                }
+              }
+            : undefined
+      }
+    })
+  }, [list, active])
+  useEffect(() => publish(), [publish])
+  useEffect(() => useAi.subscribe(publish), [publish])
+  const onLive = useCallback(
+    (projects: QuickProject[]) => {
+      live.current = projects
+      publish()
+    },
+    [publish]
+  )
+
+  // A request from the quick tab: run it here, or open that project first
+  useEffect(
+    () =>
+      window.oneroof.quick.onPut(({ codeId, message, canvasId }) => {
+        if (!active) return
+        const job: Pending = { kind: 'put', codeId, message }
+        if (!canvasId || canvasId === active.id) runHere(job)
+        else void switchTo(canvasId, job)
+      }),
+    [active, switchTo, runHere]
+  )
+  // Ask the AI, decide on its plan, or open a block, from the quick tab
+  useEffect(
+    () =>
+      window.oneroof.quick.onCommand((c) => {
+        if (!active) return
+        if (c.type === 'ai-decide') {
+          if (c.approve) approve(c.itemId)
+          else reject(c.itemId)
+          return
+        }
+        const job: Pending =
+          c.type === 'ask' ? { kind: 'ask', text: c.text } : { kind: 'focus', blockId: c.blockId }
+        if (!c.canvasId || c.canvasId === active.id) runHere(job)
+        else void switchTo(c.canvasId, job)
+      }),
+    [active, switchTo, runHere]
+  )
+
+  // Stable callbacks: the canvas saves when these change, so they mustn't
+  // change on every render
+  const onSaved = useCallback(() => void refresh(), [refresh])
+  const startElsewhere = useCallback((then: Pending) => void newProject(then), [newProject])
+  const onPendingDone = useCallback(() => setPending(null), [])
+
+  if (!list || !active) return <div className="app" />
+  const projects: ProjectsApi = {
+    items: list.items,
+    open: list.open,
+    active: active.id,
+    switchTo: (id) => void switchTo(id),
+    close: (id) => void close(id),
+    newProject: () => void newProject(),
+    remove: (id) => void remove(id),
+    rename: (id, name) => void rename(id, name)
+  }
+  // Keyed by canvas: switching projects gives a clean canvas, its own view
   return (
-    <ReactFlowProvider>
-      <Canvas saved={saved} />
+    <ReactFlowProvider key={active.id}>
+      <Canvas
+        canvasId={active.id}
+        saved={active.saved}
+        projects={projects}
+        pending={pending}
+        onPendingDone={onPendingDone}
+        request={request}
+        onLive={onLive}
+        onSaved={onSaved}
+        startElsewhere={startElsewhere}
+        notice={notice}
+      />
     </ReactFlowProvider>
   )
 }
@@ -135,7 +380,29 @@ const setupDone = (): boolean => {
   }
 }
 
-function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
+function Canvas({
+  canvasId,
+  saved,
+  projects,
+  pending,
+  onPendingDone,
+  request,
+  onLive,
+  onSaved,
+  startElsewhere,
+  notice
+}: {
+  canvasId: string
+  saved: SavedCanvas | null
+  projects: ProjectsApi
+  pending: Pending | null
+  onPendingDone: () => void
+  request: { n: number; job: Pending | null }
+  onLive: (projects: QuickProject[]) => void
+  onSaved: () => void
+  startElsewhere: (then: Pending) => void
+  notice: string | null
+}): React.JSX.Element {
   const hasSaved = !!saved && saved.nodes.length > 0
   // First run (nobody has picked a folder yet): open the setup
   const [setup, setSetup] = useState<SetupStart | null>(() =>
@@ -154,10 +421,10 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     []
   )
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
-    hasSaved ? (saved.nodes as Node[]) : initialNodes
+    hasSaved ? (saved.nodes as Node[]) : []
   )
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
-    hasSaved ? (saved.edges as Edge[]) : initialEdges
+    hasSaved ? (saved.edges as Edge[]) : []
   )
   const initialViewport = hasSaved ? saved.viewport : undefined
   const viewport = useRef<Viewport | undefined>(initialViewport)
@@ -364,6 +631,19 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [say])
 
+  // Saved with the canvas: its tab name (the project's folder name) and a
+  // summary of its projects, so the quick tab can list it while it's closed
+  const liveProjects = useRef<QuickProject[]>([])
+  const meta = useCallback(() => {
+    const code = nodesRef.current.find(
+      (n) => n.type === 'code' && (n.data as { projectName?: string }).projectName
+    )
+    return {
+      name: (code?.data as { projectName?: string } | undefined)?.projectName,
+      summary: liveProjects.current.map((p) => ({ ...p, progress: undefined }))
+    }
+  }, [])
+
   // Autosave, debounced: wait until changes pause for 500ms, then save once
   const [saveState, setSaveState] = useState<SaveState>('saved')
   useEffect(() => {
@@ -371,30 +651,40 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     const timer = setTimeout(() => {
       if (!latest.current) return
       setSaveState('saving')
-      Promise.resolve(window.oneroof.canvas.save(latest.current))
-        .then(() => setSaveState('saved'))
+      Promise.resolve(window.oneroof.canvas.save(canvasId, latest.current, meta()))
+        .then(() => {
+          setSaveState('saved')
+          onSaved()
+        })
         .catch(() => setSaveState('error'))
     }, 500)
     return () => clearTimeout(timer)
-  }, [nodes, edges])
+  }, [nodes, edges, canvasId, meta, onSaved])
 
   // Remember pan/zoom when the user stops moving the canvas
-  const onMoveEnd = useCallback((_event: unknown, vp: Viewport) => {
-    viewport.current = vp
-    if (latest.current) {
-      latest.current = { ...latest.current, viewport: vp }
-      window.oneroof.canvas.save(latest.current)
-    }
-  }, [])
+  const onMoveEnd = useCallback(
+    (_event: unknown, vp: Viewport) => {
+      viewport.current = vp
+      if (latest.current) {
+        latest.current = { ...latest.current, viewport: vp }
+        window.oneroof.canvas.save(canvasId, latest.current, meta())
+      }
+    },
+    [canvasId, meta]
+  )
 
-  // Closing the window inside the 500ms gap? Save immediately.
+  // Closing the window, or switching to another project, inside the 500ms
+  // gap? Save immediately.
   useEffect(() => {
     const flush = (): void => {
-      if (latest.current) window.oneroof.canvas.saveNow(latest.current)
+      if (latest.current) window.oneroof.canvas.saveNow(canvasId, latest.current, meta())
     }
     window.addEventListener('beforeunload', flush)
-    return () => window.removeEventListener('beforeunload', flush)
-  }, [])
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      flush()
+    }
+  }, [canvasId, meta])
 
   // The AI's plan, drawn as see-through ghosts. Shown only, never saved.
   const aiItems = useAi((s) => s.items)
@@ -453,11 +743,20 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
       } catch {
         website = undefined
       }
+      const chain = findChain(d.codeId, { nodes: nodesRef.current, edges: edgesRef.current })
+      const vd = (chain?.vercel?.data ?? {}) as { projectId?: string }
+      const rd = (chain?.render?.data ?? {}) as { serviceId?: string }
       return {
         codeId: d.codeId,
         title: d.title,
         status: d.status,
         label: d.label,
+        folderPath: (chain?.code.data as { folderPath?: string } | undefined)?.folderPath,
+        vercelProjectId: vd.projectId,
+        renderServiceId: rd.serviceId,
+        websiteBlockId: chain?.vercel?.id,
+        backendBlockId: chain?.render?.id,
+        hasSecrets: !!chain?.secrets,
         website,
         progress: p
           ? {
@@ -471,8 +770,9 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           : undefined
       }
     })
-    window.oneroof.quick.publish({ projects })
-  }, [])
+    liveProjects.current = projects
+    onLive(projects)
+  }, [onLive])
   useLayoutEffect(() => {
     areasRef.current = areaNodes
   }, [areaNodes])
@@ -498,13 +798,33 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     },
     [publishQuick]
   )
-  useEffect(
-    () =>
-      window.oneroof.quick.onPut(({ codeId, message }) => {
-        if (findChain(codeId)) putProject(codeId, true, message)
-      }),
-    [putProject]
+  // Work from the shell or the quick tab, done the same way either way
+  const runJob = useCallback(
+    (job: Pending) => {
+      if (job.kind === 'setup') setSetup('folder')
+      else if (job.kind === 'put') {
+        if (findChain(job.codeId)) putProject(job.codeId, true, job.message)
+      } else if (job.kind === 'ask') {
+        void send(job.text, nodesRef.current, edgesRef.current)
+      } else if (job.kind === 'focus') {
+        if (job.blockId) focusBlock(job.blockId, { zoom: 1, duration: 450 })
+      } else {
+        buildProjectCanvas(job.folderPath, job.scan)
+          .then((codeId) => setTimeout(() => putProject(codeId, job.goOnline), 600))
+          .catch((err: Error) => say(err.message, true))
+      }
+    },
+    [putProject, say]
   )
+  const runJobRef = useRef(runJob)
+  useEffect(() => {
+    runJobRef.current = runJob
+  })
+  useEffect(() => {
+    const job = request.job
+    if (request.n === 0 || !job) return
+    setTimeout(() => runJobRef.current(job), 0)
+  }, [request.n, request.job])
 
   const shownNodes = useMemo(
     () => [...areaNodes, ...nodes, ...ghosts.nodes],
@@ -513,6 +833,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
   const [panel, setPanel] = useState<PanelId | null>(null)
+  const theme = useTheme()
 
   const closeSetup = useCallback(() => {
     try {
@@ -527,14 +848,37 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
     (folderPath: string, scan: ProjectScan, goOnline: boolean) => {
       closeSetup()
       setPanel(null)
+      // One canvas per project: if this one is taken, the folder gets its own
+      const taken = nodesRef.current.some(
+        (n) => n.type === 'code' && (n.data as { folderPath?: string }).folderPath
+      )
+      if (taken) {
+        startElsewhere({ kind: 'build', folderPath, scan, goOnline })
+        return
+      }
       setTimeout(() => {
         buildProjectCanvas(folderPath, scan)
           .then((codeId) => setTimeout(() => putProject(codeId, goOnline), 600))
           .catch((err: Error) => say(err.message, true))
       }, 200)
     },
-    [closeSetup, say, putProject]
+    [closeSetup, say, putProject, startElsewhere]
   )
+
+  // Work handed over by the shell when this canvas opened
+  useEffect(() => {
+    if (!pending) return
+    const job = pending
+    onPendingDone()
+    // A moment for the blocks to be measured and the camera to be ready
+    setTimeout(() => runJobRef.current(job), 250)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending])
+
+  // Messages from the shell (like "wait for the current step") show as toasts
+  useEffect(() => {
+    if (notice) setTimeout(() => say(notice, true), 0)
+  }, [notice, say])
   const viewMiddle = useCallback(() => {
     const m = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
     return { x: m.x - 500, y: m.y - 200 }
@@ -548,6 +892,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         menuOpen={!!menu}
         onAddClick={(r) => setMenu(menu ? null : { x: r.left, y: r.bottom + 8 })}
         onToast={say}
+        projects={projects}
       />
 
       <main className="canvas-area">
@@ -564,13 +909,18 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           onMoveEnd={onMoveEnd}
-          forceColorMode="dark"
+          forceColorMode={theme}
           deleteKeyCode={['Backspace', 'Delete']}
           defaultViewport={initialViewport}
           fitView={!initialViewport}
           fitViewOptions={{ padding: 0.4, maxZoom: 1 }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="#2c2c31" />
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={22}
+            size={1.3}
+            color={theme === 'light' ? '#cfcfd6' : '#2c2c31'}
+          />
           <Controls showInteractive={false} />
           <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
         </ReactFlow>
@@ -578,8 +928,8 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
         {panel === 'projects' && (
           <ProjectsPanel
             onClose={() => setPanel(null)}
-            blockCount={nodes.length}
-            onPutFolderOnline={() => setSetup('folder')}
+            projects={projects}
+            onPick={() => setPanel(null)}
           />
         )}
         {panel === 'activity' && <ActivityPanel onClose={() => setPanel(null)} />}
@@ -630,6 +980,7 @@ function Canvas({ saved }: { saved: SavedCanvas | null }): React.JSX.Element {
           <SetupWizard start={setup} onClose={closeSetup} onBuild={onBuild} />
         </BlockBoundary>
       )}
+      <ConfirmHost />
       {menu && <AddBlockMenu x={menu.x} y={menu.y} onPick={addBlock} onClose={closeMenu} />}
     </div>
   )
