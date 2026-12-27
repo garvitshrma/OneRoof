@@ -21,7 +21,15 @@ function configDir(): string {
 function resolveCli(): { command: string; prefix: string[]; env: Record<string, string> } {
   const exe = process.platform === 'win32' ? 'vercel.exe' : 'vercel'
   const pkg = `vc-native-${process.platform}-${process.arch}`
-  const roots = [app.getAppPath(), app.getAppPath().replace('app.asar', 'app.asar.unpacked')]
+  // In the installed app the code is packed in app.asar, and programs that
+  // must run sit beside it in app.asar.unpacked. Electron reports a file
+  // inside app.asar as existing even when it's really in the unpacked folder,
+  // but Windows can't run anything from inside the archive. So look in the
+  // unpacked folder first, and never hand Windows a path inside app.asar.
+  const appPath = app.getAppPath()
+  const roots = appPath.endsWith('app.asar')
+    ? [appPath.replace(/app\.asar$/, 'app.asar.unpacked')]
+    : [appPath] // development: plain folders
   for (const root of roots) {
     const bin = join(root, 'node_modules', '@vercel', pkg, 'bin', exe)
     if (existsSync(bin)) return { command: bin, prefix: [], env: {} }
