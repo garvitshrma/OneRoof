@@ -2669,3 +2669,6 @@ html.view-preview body { background: #0b0b0c; color: #ececee; overflow: hidden; 
 .quick-act-btn:focus-visible { outline: 2px solid #a3c0ff; outline-offset: 2px; }
 .quick-row .quick-spin { margin: 0 7px; }
 @media (prefers-reduced-motion: reduce) { .quick-act-btn { transition: none; } .quick-act-btn:hover:not(:disabled) { transform: none; } }
+
+/* oneroof's mark (components/Logo.tsx), drawn in one piece */
+.mark { display: block; flex: none; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.3)); }

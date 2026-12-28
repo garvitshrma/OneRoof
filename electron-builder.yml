@@ -1,5 +1,6 @@
 appId: com.garvitshrma.oneroof
 productName: oneroof
+copyright: Copyright © 2026 Garvit Sharma
 directories:
   buildResources: build
 files:

@@ -1,10 +1,10 @@
 {
   "name": "oneroof",
   "version": "1.2.1",
-  "description": "An Electron application with React and TypeScript",
+  "description": "oneroof",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Garvit Sharma",
+  "homepage": "https://oneroofs.vercel.app",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
