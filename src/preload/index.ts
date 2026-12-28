@@ -49,7 +49,13 @@ const api = {
   mcp: {
     get: () => ipcRenderer.invoke('mcp:get'),
     setEnabled: (on: boolean) => ipcRenderer.invoke('mcp:set-enabled', on),
-    regenerate: () => ipcRenderer.invoke('mcp:regenerate')
+    regenerate: () => ipcRenderer.invoke('mcp:regenerate'),
+    claudeCodeStatus: () => ipcRenderer.invoke('mcp:claude-code-status'),
+    addToClaudeCode: () => ipcRenderer.invoke('mcp:add-to-claude-code'),
+    editorStatus: (editor: 'claudeDesktop' | 'cursor') =>
+      ipcRenderer.invoke('mcp:editor-status', editor),
+    addToEditor: (editor: 'claudeDesktop' | 'cursor') =>
+      ipcRenderer.invoke('mcp:add-to-editor', editor)
   },
   quick: {
     open: () => ipcRenderer.send('quick:open'),

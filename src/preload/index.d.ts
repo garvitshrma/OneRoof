@@ -94,6 +94,14 @@ type McpState = {
   packaged: boolean
   configs: { claudeDesktop: string; cursor: string; claudeCode: string }
 }
+type ClaudeCodeStatus = {
+  found: boolean
+  added: boolean
+  connected: boolean
+  pointsHere: boolean
+  restart?: boolean
+  error?: string
+}
 type QuickToMain =
   | { type: 'ask'; text: string; canvasId?: string }
   | { type: 'ai-decide'; itemId: string; approve: boolean }
@@ -201,6 +209,10 @@ declare global {
         get: () => Promise<McpState>
         setEnabled: (on: boolean) => Promise<McpState>
         regenerate: () => Promise<McpState>
+        claudeCodeStatus: () => Promise<ClaudeCodeStatus>
+        addToClaudeCode: () => Promise<ClaudeCodeStatus>
+        editorStatus: (editor: 'claudeDesktop' | 'cursor') => Promise<ClaudeCodeStatus>
+        addToEditor: (editor: 'claudeDesktop' | 'cursor') => Promise<ClaudeCodeStatus>
       }
       quick: {
         open: () => void

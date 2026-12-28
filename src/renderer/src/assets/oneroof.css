@@ -2396,3 +2396,15 @@ html[data-theme='light'] .project-card.is-current { border-color: #a9c0f5; }
 .ai-editors-actions { display: flex; align-items: center; gap: 12px; }
 .ai-editors-actions .btn { width: auto; padding: 6px 14px; }
 .ai-editors-note { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--ink-faint); line-height: 1.45; }
+
+/* Settings → AI editors → Claude Code: one-click setup */
+.cc-add { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 10px; }
+.cc-add .btn { width: auto; flex: none; }
+.cc-status { margin: 0; font-size: 13px; color: var(--ink-2, #b4b4b8); }
+.cc-status.is-ok { color: #7fd69a; }
+.cc-status.is-warn { color: #e8b86a; }
+.cc-status code { font-size: 12px; }
+.ai-editors-manual { margin: 4px 0 8px; }
+.ai-editors-manual summary { cursor: pointer; font-size: 13px; color: var(--ink-3, #8a8a8e); }
+.ai-editors-manual summary:hover { color: var(--ink); }
+.ai-editors-manual[open] summary { margin-bottom: 8px; }

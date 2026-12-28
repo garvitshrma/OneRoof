@@ -10,6 +10,8 @@ import { latestRenderDeploy, rollbackRender } from './render'
 import { setSecret } from './secrets'
 import { isPickedFolder, rememberPickedFolder } from './folders'
 import { scanProject } from './scan'
+import { addToClaudeCode, claudeCodeStatus } from './claude-code'
+import { addToEditor, editorStatus, type DesktopEditor } from './editor-config'
 
 // oneroof as an MCP server: Claude, Cursor and Claude Code can list projects,
 // check them and put them online. AI editors start a small bridge program
@@ -610,6 +612,29 @@ export function setupMcp(): void {
 
 export function registerMcpIpc(): void {
   ipcMain.handle('mcp:get', () => publicState())
+  const desktop = (e: unknown): DesktopEditor => (e === 'cursor' ? 'cursor' : 'claudeDesktop')
+  ipcMain.handle('mcp:editor-status', (_e, editor: unknown) =>
+    editorStatus(desktop(editor), app.getPath('userData'))
+  )
+  ipcMain.handle('mcp:add-to-editor', (_e, editor: unknown) =>
+    addToEditor(
+      desktop(editor),
+      {
+        command: process.execPath,
+        args: [bridgePath(), app.getPath('userData')],
+        env: { ELECTRON_RUN_AS_NODE: '1' }
+      },
+      app.getPath('userData')
+    )
+  )
+  ipcMain.handle('mcp:claude-code-status', () => claudeCodeStatus(app.getPath('userData')))
+  ipcMain.handle('mcp:add-to-claude-code', () =>
+    addToClaudeCode(
+      process.execPath,
+      [bridgePath(), app.getPath('userData')],
+      app.getPath('userData')
+    )
+  )
   ipcMain.handle('mcp:set-enabled', (_e, on: unknown) => {
     config = { ...config, enabled: on === true }
     saveConfig()
@@ -617,7 +642,8 @@ export function registerMcpIpc(): void {
     else stop()
     return publicState()
   })
-  // A new key: editors connected with the old one stop working
+  // A new key: the bridge rereads it and retries, so connected editors keep working;
+  // only something calling the endpoint directly with the old key is shut out
   ipcMain.handle('mcp:regenerate', () => {
     config = { ...config, token: newToken() }
     saveConfig()

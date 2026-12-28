@@ -8,17 +8,17 @@ const EDITORS: Array<{ id: Editor; label: string; how: string }> = [
   {
     id: 'claudeDesktop',
     label: 'Claude',
-    how: 'In the Claude desktop app: Settings → Developer → Edit Config. Paste this into claude_desktop_config.json (if it already lists servers, add the "oneroof" entry to them), save, and restart Claude.'
+    how: 'oneroof adds itself to the Claude desktop app, keeping any other servers you have. Restart Claude afterwards.'
   },
   {
     id: 'cursor',
     label: 'Cursor',
-    how: 'In Cursor: Settings → MCP → Add new global MCP server. Paste this into mcp.json and save.'
+    how: 'oneroof adds itself to Cursor for all your projects, keeping any other servers you have.'
   },
   {
     id: 'claudeCode',
     label: 'Claude Code',
-    how: 'Run this once in a terminal. It adds oneroof for all your projects.'
+    how: 'oneroof adds itself to Claude Code for all your projects. Start a new Claude Code chat afterwards.'
   }
 ]
 
@@ -88,7 +88,15 @@ export default function AiEditorsSettings(): React.JSX.Element {
             ))}
           </div>
           <p className="ai-editors-how">{pick.how}</p>
-          <pre className="ai-editors-code">{text}</pre>
+          <EditorAdd key={editor} editor={editor} label={pick.label} />
+          <details className="ai-editors-manual">
+            <summary>
+              {editor === 'claudeCode'
+                ? 'Or run the command yourself'
+                : 'Or paste the setup yourself'}
+            </summary>
+            <pre className="ai-editors-code">{text}</pre>
+          </details>
           <div className="ai-editors-actions">
             <button className="btn btn--secondary" onClick={() => void copy()}>
               {copied ? 'Copied' : 'Copy'}
@@ -108,6 +116,81 @@ export default function AiEditorsSettings(): React.JSX.Element {
           </p>
         </div>
       )}
+    </div>
+  )
+}
+
+type EdStatus = Awaited<ReturnType<typeof window.oneroof.mcp.claudeCodeStatus>>
+
+const statusOf = (editor: Editor): Promise<EdStatus> =>
+  editor === 'claudeCode'
+    ? window.oneroof.mcp.claudeCodeStatus()
+    : window.oneroof.mcp.editorStatus(editor)
+const addTo = (editor: Editor): Promise<EdStatus> =>
+  editor === 'claudeCode'
+    ? window.oneroof.mcp.addToClaudeCode()
+    : window.oneroof.mcp.addToEditor(editor)
+
+// One-click setup for the chosen editor
+function EditorAdd({ editor, label }: { editor: Editor; label: string }): React.JSX.Element {
+  const [st, setSt] = useState<EdStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    statusOf(editor).then(setSt)
+  }, [editor])
+
+  async function add(): Promise<void> {
+    setBusy(true)
+    try {
+      setSt(await addTo(editor))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!st) return <p className="cc-status">Looking for {label}…</p>
+  if (!st.found)
+    return (
+      <p className="cc-status is-warn">
+        {label} isn&rsquo;t on this computer, or it&rsquo;s somewhere oneroof doesn&rsquo;t know.
+        Install it, or set it up by hand below.
+      </p>
+    )
+
+  const done = st.added && st.pointsHere
+  const checks = editor === 'claudeCode' // only Claude Code can tell us it connected
+  let line: string
+  let tone = ''
+  if (st.error) {
+    line = `Couldn't add it: ${st.error}`
+    tone = ' is-warn'
+  } else if (done && st.restart) {
+    line = `Added to ${label}. Restart ${label} to load it.`
+    tone = ' is-ok'
+  } else if (done && (!checks || st.connected)) {
+    line = checks ? `Added to ${label} and connected.` : `Added to ${label}.`
+    tone = ' is-ok'
+  } else if (done) line = `Added to ${label}, but it couldn't connect just now.`
+  else if (st.added) line = `${label} is set up for another copy of oneroof. Switch it to this one.`
+  else line = `Found ${label} on this computer.`
+
+  return (
+    <div className="cc-add">
+      <p className={`cc-status${tone}`}>{line}</p>
+      <button
+        className={done ? 'btn btn--secondary' : 'btn'}
+        disabled={busy}
+        onClick={() => void add()}
+      >
+        {busy
+          ? 'Adding…'
+          : done
+            ? 'Add again'
+            : st.added
+              ? 'Switch to this copy'
+              : `Add to ${label}`}
+      </button>
     </div>
   )
 }
