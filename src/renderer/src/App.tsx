@@ -138,6 +138,10 @@ export default function App(): React.JSX.Element {
   // Work for the canvas that's already open (from the quick tab)
   const [request, setRequest] = useState<{ n: number; job: Pending | null }>({ n: 0, job: null })
   const runHere = useCallback((job: Pending) => setRequest((r) => ({ n: r.n + 1, job })), [])
+  // A request is for the canvas that's open when it arrives, and runs once.
+  // Without clearing it, the next canvas to open would run it again (that
+  // once pushed the website with another project's commit message).
+  const onRequestDone = useCallback(() => setRequest((r) => ({ n: r.n, job: null })), [])
   const [notice, setNotice] = useState<string | null>(null)
   const live = useRef<QuickProject[]>([])
 
@@ -151,6 +155,7 @@ export default function App(): React.JSX.Element {
     const saved = await window.oneroof.canvas.load(id).catch(() => null)
     // A fresh start for the new canvas: its own undo history and progress
     cmd.clearHistory()
+    setRequest((r) => ({ n: r.n, job: null })) // old requests stay with the old canvas
     useRuns.setState({ runs: {}, notes: {}, fastUntil: {} })
     useAi.setState({ items: [] })
     setPending(then ?? null)
@@ -381,6 +386,7 @@ export default function App(): React.JSX.Element {
         pending={pending}
         onPendingDone={onPendingDone}
         request={request}
+        onRequestDone={onRequestDone}
         onLive={onLive}
         onSaved={onSaved}
         startElsewhere={startElsewhere}
@@ -406,6 +412,7 @@ function Canvas({
   pending,
   onPendingDone,
   request,
+  onRequestDone,
   onLive,
   onSaved,
   startElsewhere,
@@ -417,6 +424,7 @@ function Canvas({
   pending: Pending | null
   onPendingDone: () => void
   request: { n: number; job: Pending | null }
+  onRequestDone: () => void
   onLive: (projects: QuickProject[]) => void
   onSaved: () => void
   startElsewhere: (then: Pending) => void
@@ -849,8 +857,9 @@ function Canvas({
   useEffect(() => {
     const job = request.job
     if (request.n === 0 || !job) return
+    onRequestDone() // use it once
     setTimeout(() => runJobRef.current(job), 0)
-  }, [request.n, request.job])
+  }, [request.n, request.job, onRequestDone])
 
   const shownNodes = useMemo(
     () => [...areaNodes, ...nodes, ...ghosts.nodes],
