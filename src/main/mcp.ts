@@ -211,7 +211,7 @@ const NEXT_STEPS: Array<[RegExp, string]> = [
     "This computer couldn't reach the internet. Check the connection, then call put_online again."
   ],
   [
-    /limiting requests|didn't answer properly|try again in a/i,
+    /limiting requests|didn't answer properly|try again in a|timed out/i,
     "It's temporary on the service's side. Wait a few minutes, then call put_online again."
   ],
   [

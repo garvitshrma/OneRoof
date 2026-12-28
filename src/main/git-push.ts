@@ -2,7 +2,8 @@ import { ipcMain } from 'electron'
 import fs from 'fs'
 import { join, resolve } from 'path'
 import git from 'isomorphic-git'
-import http from 'isomorphic-git/http/node'
+import gitHttp from 'isomorphic-git/http/node'
+import { Agent } from 'https'
 import { getToken } from './github'
 import { isPickedFolder } from './folders'
 
@@ -123,6 +124,16 @@ function ensureGitignore(dir: string): void {
   const prefix = existing && !existing.endsWith('\n') ? '\n' : ''
   const header = existing ? '\n# Added by oneroof\n' : '# Added by oneroof\n'
   fs.writeFileSync(file, existing + prefix + header + missing.join('\n') + '\n')
+}
+
+// Git's own connection to GitHub. Node's default one drops a connection that's
+// been quiet for 5 seconds, and GitHub can easily take longer than that to
+// answer while it takes in a push, which showed up as "Request timed out".
+// No idle limit here: a push waits for GitHub as long as GitHub is working.
+const gitAgent = new Agent({ keepAlive: true })
+const http = {
+  request: (req: Parameters<typeof gitHttp.request>[0]) =>
+    gitHttp.request({ ...req, agent: gitAgent })
 }
 
 // --- The whole push, step by step ---
