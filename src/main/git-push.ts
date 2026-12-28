@@ -136,6 +136,93 @@ const http = {
     gitHttp.request({ ...req, agent: gitAgent })
 }
 
+// GitHub may have commits this folder doesn't: a README edited on github.com,
+// or a push from another computer. Bring them in first, the way `git pull`
+// would, so the push can go on top. Stop only when both sides changed the same
+// lines, and say which files, since that needs a person to decide.
+async function bringInGithubChanges(
+  dir: string,
+  branch: string,
+  token: string,
+  author: { name: string; email: string },
+  report: Report
+): Promise<number> {
+  const onAuth = (): { username: string; password: string } => ({
+    username: 'x-access-token',
+    password: token
+  })
+  try {
+    await git.fetch({
+      fs,
+      http,
+      dir,
+      remote: 'origin',
+      ref: branch,
+      singleBranch: true,
+      tags: false,
+      onAuth
+    })
+  } catch (err) {
+    // A brand-new repo has no branch on GitHub yet: nothing to bring in
+    if (
+      /NotFoundError|could not find|not found|empty/i.test(
+        `${(err as Error)?.name} ${(err as Error)?.message}`
+      )
+    )
+      return 0
+    throw err
+  }
+  let theirs: string
+  try {
+    theirs = await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${branch}` })
+  } catch {
+    return 0
+  }
+  const ours = await git.resolveRef({ fs, dir, ref: branch })
+  if (ours === theirs) return 0
+  // This folder is simply ahead of GitHub: a plain push
+  if (await git.isDescendent({ fs, dir, oid: ours, ancestor: theirs, depth: -1 })) return 0
+
+  report('Bringing in changes made on GitHub…')
+  const changed = await git
+    .walk({
+      fs,
+      dir,
+      trees: [git.TREE({ ref: ours }), git.TREE({ ref: theirs })],
+      map: async (path, [a, b]) => {
+        if (path === '.') return undefined
+        if ((await a?.type()) === 'tree' || (await b?.type()) === 'tree') return undefined
+        return (await a?.oid()) !== (await b?.oid()) ? path : undefined
+      }
+    })
+    .then((list: unknown[]) => list.filter(Boolean).length)
+    .catch(() => 0)
+  try {
+    await git.merge({
+      fs,
+      dir,
+      ours: branch,
+      theirs: `remotes/origin/${branch}`,
+      author,
+      message: 'Bring in changes from GitHub'
+    })
+  } catch (err) {
+    const e = err as { code?: string; message?: string; data?: { filepaths?: string[] } }
+    if (e.code === 'MergeConflictError' || /conflict/i.test(e.message ?? '')) {
+      const files = e.data?.filepaths?.slice(0, 3).join(', ')
+      throw new Error(
+        `GitHub and this computer both changed the same lines${files ? ` in ${files}` : ''}. ` +
+          'Combine them in your editor (or undo one side on GitHub), then save again. Nothing was uploaded.',
+        { cause: err }
+      )
+    }
+    throw err
+  }
+  // Put GitHub's changes into the folder too, so the files match what's saved
+  await git.checkout({ fs, dir, ref: branch })
+  return changed
+}
+
 // --- The whole push, step by step ---
 
 async function pushToGithub(req: PushRequest, report: Report): Promise<PushResult> {
@@ -198,6 +285,10 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
     .then(() => true)
     .catch(() => false)
 
+  const author = {
+    name: user.name || owner,
+    email: `${user.id}+${owner}@users.noreply.github.com`
+  }
   if (filesChanged > 0) {
     report(`Saving ${filesChanged} file${filesChanged === 1 ? '' : 's'}…`)
     await git.commit({
@@ -206,10 +297,7 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
       message:
         cleanMessage(req.message) ??
         (hasCommits ? 'Update from oneroof' : 'Initial commit from oneroof'),
-      author: {
-        name: user.name || owner,
-        email: `${user.id}+${owner}@users.noreply.github.com`
-      }
+      author
     })
   } else if (!hasCommits) {
     throw new Error('This folder is empty, so there is nothing to push yet')
@@ -218,6 +306,8 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   if (!originUrl) await git.addRemote({ fs, dir, remote: 'origin', url: repo.cloneUrl })
 
   const branch = (await git.currentBranch({ fs, dir })) || 'main'
+  // Changes made on GitHub since the last save come in first
+  if (originUrl) await bringInGithubChanges(dir, branch, token, author, report)
   report('Uploading to GitHub…')
   let lastPercent = -1
   const result = await git.push({
