@@ -142,7 +142,9 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
         {auth.status === 'waiting' && (
           <>
-            <p className="hint">Paste this code in the GitHub window. It&apos;s already copied.</p>
+            <p className="hint">
+              GitHub opened in your browser. Paste this code there (it&apos;s already copied).
+            </p>
             <div className="device-code">{auth.userCode}</div>
             <button className="nodrag btn btn--ghost" onClick={cancel}>
               Cancel

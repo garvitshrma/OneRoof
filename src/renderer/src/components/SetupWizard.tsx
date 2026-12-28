@@ -182,7 +182,10 @@ function GithubRow({ state, setState }: RowProps): React.JSX.Element {
       setState({ state: 'busy', note: 'Opening GitHub…' })
       const { userCode } = await window.oneroof.github.startSignIn()
       setCode(userCode)
-      setState({ state: 'busy', note: 'Paste the code in the GitHub window. It’s already copied.' })
+      setState({
+        state: 'busy',
+        note: 'GitHub opened in your browser. Paste this code there (it’s already copied).'
+      })
       const user = await window.oneroof.github.finishSignIn()
       setCode(null)
       setState(
@@ -220,7 +223,7 @@ function GithubRow({ state, setState }: RowProps): React.JSX.Element {
 function VercelRow({ state, setState }: RowProps): React.JSX.Element {
   async function connect(): Promise<void> {
     try {
-      setState({ state: 'busy', note: 'Approve oneroof in the Vercel window.' })
+      setState({ state: 'busy', note: 'Vercel opened in your browser. Approve oneroof there.' })
       await window.oneroof.vercel.startSignIn()
       const user = await window.oneroof.vercel.finishSignIn()
       setState(
@@ -254,6 +257,14 @@ function VercelRow({ state, setState }: RowProps): React.JSX.Element {
 function RenderRow({ state, setState }: RowProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState('')
+  async function getKey(): Promise<void> {
+    setOpen(true)
+    const user = await window.oneroof.render.openKeys().catch(() => null)
+    if (user) {
+      setOpen(false)
+      setState({ state: 'in', who: user.name })
+    }
+  }
   async function save(): Promise<void> {
     try {
       setState({ state: 'busy', note: 'Checking the key…' })
@@ -272,7 +283,7 @@ function RenderRow({ state, setState }: RowProps): React.JSX.Element {
           <button
             className="btn btn--secondary"
             disabled={state.state === 'checking'}
-            onClick={() => setOpen(true)}
+            onClick={() => void getKey()}
           >
             Connect
           </button>
@@ -281,11 +292,12 @@ function RenderRow({ state, setState }: RowProps): React.JSX.Element {
       {open && state.state !== 'in' && (
         <div className="setup-render-key">
           <p>
-            Render signs in with an API key.{' '}
-            <button className="btn-link" onClick={() => window.oneroof.render.openKeys()}>
-              Create one in Render
+            Render opened in your browser. Create an API key there and <strong>copy it</strong>:
+            oneroof picks it up by itself. Or paste it here. It&apos;s stored encrypted on this
+            computer.{' '}
+            <button className="btn-link" onClick={() => void getKey()}>
+              Open Render again
             </button>
-            , then paste it here. It&apos;s stored encrypted on this computer.
           </p>
           <div className="setup-render-row">
             <input

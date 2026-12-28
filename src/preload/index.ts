@@ -114,6 +114,7 @@ const api = {
     setKey: (key: string) => ipcRenderer.invoke('render:set-key', key),
     signOut: () => ipcRenderer.invoke('render:sign-out'),
     openKeys: () => ipcRenderer.invoke('render:open-keys'),
+    stopWatching: () => ipcRenderer.invoke('render:stop-watching'),
     listServices: () => ipcRenderer.invoke('render:list-services'),
     getService: (serviceId: string) => ipcRenderer.invoke('render:get-service', serviceId),
     findService: (name: string) => ipcRenderer.invoke('render:find-service', name),

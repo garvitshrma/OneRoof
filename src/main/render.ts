@@ -1,7 +1,8 @@
-import { app, ipcMain, safeStorage, shell } from 'electron'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
+import { app, BrowserWindow, clipboard, ipcMain, safeStorage, shell } from 'electron'
+import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { isPickedFolder } from './folders'
+import { bringBack, openInBrowser } from './browser-sign-in'
 
 // Render (backends). Signed in with an API key the user creates in Render's
 // dashboard, stored encrypted here and never sent to the canvas.
@@ -224,32 +225,104 @@ function allowed(folderPath: string): void {
 
 // ───────────── IPC ─────────────
 
+// --- Render key: save, and pick up from the clipboard ---
+
+const renderUserFile = (): string => join(app.getPath('userData'), 'render-user.json')
+
+const RENDER_KEY = /^rnd_[A-Za-z0-9]{16,}$/
+
+async function saveKey(key: string): Promise<{ name: string; ownerId?: string }> {
+  const clean = key.trim()
+  if (!clean) throw new Error('Paste your Render API key first')
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('This computer cannot store the key securely')
+  }
+  const rows = await renderApi<Array<{ owner: Owner }>>('/owners?limit=20', { key: clean })
+  writeFileSync(keyFile(), safeStorage.encryptString(clean))
+  const owner = rows[0]?.owner
+  return { name: owner?.name || owner?.email || 'Render', ownerId: owner?.id }
+}
+
+let watching: { stop: () => void } | null = null
+function stopWatching(): void {
+  watching?.stop()
+  watching = null
+}
+
+function watchClipboardForKey(
+  win: BrowserWindow | null
+): Promise<{ name: string; ownerId?: string } | null> {
+  stopWatching()
+  const read = async (): Promise<string> => (await clipboard.readText().catch(() => '')).trim()
+  return new Promise((resolve) => {
+    let busy = true
+    let before = ''
+    read().then((t) => {
+      before = t // ignore whatever was already copied
+      busy = false
+    })
+    const timer = setInterval(async () => {
+      if (busy) return
+      busy = true
+      const text = await read()
+      if (text === before || !RENDER_KEY.test(text)) {
+        busy = false
+        return
+      }
+      try {
+        const account = await saveKey(text)
+        // Don't leave the key sitting on the clipboard
+        if ((await read()) === text) clipboard.clear()
+        finish(account)
+        bringBack(win)
+      } catch {
+        before = text // Render refused this one: don't keep retrying it
+        busy = false
+      }
+    }, 800)
+    const timeout = setTimeout(() => finish(null), 10 * 60_000)
+    function finish(v: { name: string; ownerId?: string } | null): void {
+      clearInterval(timer)
+      clearTimeout(timeout)
+      if (watching?.stop === stop) watching = null
+      resolve(v)
+    }
+    const stop = (): void => finish(null)
+    watching = { stop }
+  })
+}
+
 export function registerRenderIpc(): void {
   ipcMain.handle('render:get-user', async () => {
     if (!readKey()) return null
     try {
       const rows = await renderApi<Array<{ owner: Owner }>>('/owners?limit=20')
       const owner = rows[0]?.owner
-      return owner ? { name: owner.name || owner.email || 'Render', ownerId: owner.id } : null
-    } catch {
-      return null
+      const user = owner ? { name: owner.name || owner.email || 'Render', ownerId: owner.id } : null
+      if (user) writeFileSync(renderUserFile(), JSON.stringify(user))
+      return user
+    } catch (err) {
+      // Only a rejected key means signed out; a network hiccup keeps the last account
+      if (/rejected the API key/i.test(String((err as Error)?.message))) return null
+      try {
+        return JSON.parse(readFileSync(renderUserFile(), 'utf8')) as {
+          name: string
+          ownerId?: string
+        }
+      } catch {
+        return null
+      }
     }
   })
 
   // Checks the key with Render before saving it
   ipcMain.handle('render:set-key', async (_e, key: string) => {
-    const clean = String(key).trim()
-    if (!clean) throw new Error('Paste your Render API key first')
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error('This computer cannot store the key securely')
-    }
-    const rows = await renderApi<Array<{ owner: Owner }>>('/owners?limit=20', { key: clean })
-    writeFileSync(keyFile(), safeStorage.encryptString(clean))
-    const owner = rows[0]?.owner
-    return { name: owner?.name || owner?.email || 'Render', ownerId: owner?.id }
+    stopWatching()
+    return saveKey(String(key))
   })
 
   ipcMain.handle('render:sign-out', () => {
+    rmSync(renderUserFile(), { force: true })
     if (existsSync(keyFile())) unlinkSync(keyFile())
   })
 
@@ -313,8 +386,14 @@ export function registerRenderIpc(): void {
     )
   })
 
-  // "Get an API key" page, also in the browser
-  ipcMain.handle('render:open-keys', async () => {
-    await shell.openExternal('https://dashboard.render.com/u/settings#api-keys')
+  // "Get an API key": open Render's key page in the user's browser (they're
+  // usually signed in there), then watch the clipboard for a Render key, so
+  // copying it is enough. Resolves with the account once a key is saved, or
+  // null if they never copied one (they can still paste it by hand).
+  ipcMain.handle('render:open-keys', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    await openInBrowser('https://dashboard.render.com/u/settings#api-keys')
+    return watchClipboardForKey(win)
   })
+  ipcMain.handle('render:stop-watching', () => stopWatching())
 }

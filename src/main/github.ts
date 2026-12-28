@@ -1,3 +1,4 @@
+import { bringBack, openInBrowser } from './browser-sign-in'
 import { BrowserWindow, clipboard, ipcMain, safeStorage, app } from 'electron'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
@@ -39,6 +40,7 @@ function loadToken(): string | null {
 
 function clearToken(): void {
   if (existsSync(tokenFile())) unlinkSync(tokenFile())
+  if (existsSync(userCacheFile())) unlinkSync(userCacheFile())
 }
 
 /** For other main-process modules (e.g. creating repos). */
@@ -48,17 +50,42 @@ export function getToken(): string | null {
 
 // --- GitHub API helpers ---
 
+// Who the token belongs to. null only when GitHub says the token is no longer
+// valid (401); a network hiccup or a slow GitHub keeps the last known profile,
+// so oneroof doesn't look signed out every time the internet blinks.
+const userCacheFile = (): string => join(app.getPath('userData'), 'github-user.json')
+
 async function fetchUser(token: string): Promise<GithubUser | null> {
-  const res = await fetch('https://api.github.com/user', {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'oneroof'
-    }
-  })
-  if (!res.ok) return null
+  let res: Response
+  try {
+    res = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'oneroof'
+      }
+    })
+  } catch {
+    return cachedUser()
+  }
+  if (res.status === 401) return null
+  if (!res.ok) return cachedUser()
   const u = await res.json()
-  return { login: u.login, name: u.name, avatarUrl: u.avatar_url }
+  const user = { login: u.login, name: u.name, avatarUrl: u.avatar_url }
+  try {
+    writeFileSync(userCacheFile(), JSON.stringify(user))
+  } catch {
+    /* only a cache */
+  }
+  return user
+}
+
+function cachedUser(): GithubUser | null {
+  try {
+    return JSON.parse(readFileSync(userCacheFile(), 'utf8')) as GithubUser
+  } catch {
+    return null
+  }
 }
 
 async function requestDeviceCode(): Promise<DeviceCodeResponse> {
@@ -77,7 +104,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 let pending: {
   device: DeviceCodeResponse
-  loginWindow: BrowserWindow | null
+  appWindow: BrowserWindow | null
   cancelled: boolean
 } | null = null
 
@@ -125,48 +152,36 @@ export function registerGithubIpc(): void {
     return fetchUser(token)
   })
 
-  // Step 1: get a code, copy it, and open GitHub's page in a small in-app window
+  // Step 1: get a code, copy it, and open GitHub's page in the user's own browser
+  // (they're usually signed in to GitHub there already)
   ipcMain.handle('github:start-sign-in', async (event) => {
-    if (pending?.loginWindow && !pending.loginWindow.isDestroyed()) pending.loginWindow.close()
-
+    if (pending) pending.cancelled = true
     const device = await requestDeviceCode()
     clipboard.writeText(device.user_code)
-
-    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined
-    const loginWindow = new BrowserWindow({
-      width: 520,
-      height: 760,
-      parent,
-      title: 'Sign in to GitHub',
-      autoHideMenuBar: true,
-      webPreferences: { partition: 'persist:github' } // keeps the GitHub login cookie separate
-    })
-    loginWindow.loadURL(device.verification_uri)
-
-    pending = { device, loginWindow, cancelled: false }
-    loginWindow.on('closed', () => {
-      if (pending && pending.loginWindow === loginWindow) pending.loginWindow = null
-    })
-
+    pending = {
+      device,
+      appWindow: BrowserWindow.fromWebContents(event.sender),
+      cancelled: false
+    }
+    await openInBrowser(device.verification_uri)
     return { userCode: device.user_code }
   })
 
   // Step 2: wait for approval, save the token securely, return the user
   ipcMain.handle('github:finish-sign-in', async () => {
+    const session = pending
     try {
       const token = await pollForToken()
       saveToken(token)
+      bringBack(session?.appWindow)
       return await fetchUser(token)
     } finally {
-      if (pending?.loginWindow && !pending.loginWindow.isDestroyed()) pending.loginWindow.close()
-      pending = null
+      if (pending === session) pending = null
     }
   })
 
   ipcMain.handle('github:cancel-sign-in', () => {
-    if (!pending) return
-    pending.cancelled = true
-    if (pending.loginWindow && !pending.loginWindow.isDestroyed()) pending.loginWindow.close()
+    if (pending) pending.cancelled = true
   })
 
   ipcMain.handle('github:sign-out', () => {

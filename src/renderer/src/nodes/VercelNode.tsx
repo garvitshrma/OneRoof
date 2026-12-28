@@ -166,7 +166,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
   async function giveAccess(): Promise<void> {
     await window.oneroof.vercel.openGithubAccess()
-    setRun(id, undefined) // window closed: let them try again
+    setRun(id, undefined) // they came back from the browser: let them try again
   }
 
   // What's still missing before we can deploy? (null = ready)
@@ -209,7 +209,9 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
         {auth.status === 'waiting' && (
           <>
-            <div className="status status--busy">Approve oneroof in the Vercel window</div>
+            <div className="status status--busy">
+              Vercel opened in your browser. Approve oneroof there.
+            </div>
             <button
               className="nodrag btn btn--ghost"
               onClick={() => window.oneroof.vercel.cancelSignIn()}

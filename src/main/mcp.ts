@@ -186,7 +186,7 @@ function describe(p: Project): string {
 // Editors pass this on to the user, so it says "the user", not "you".
 const NEXT_STEPS: Array<[RegExp, string]> = [
   [
-    /github sign-in has expired|sign in to github|bad credentials|github.*401/i,
+    /github sign-in has expired|no longer accepts your sign-in|sign in to github|bad credentials|github.*401/i,
     'The user needs to sign in to GitHub again in oneroof (the GitHub block, then Sign in). Ask them to do that, then call put_online again.'
   ],
   [
@@ -206,8 +206,12 @@ const NEXT_STEPS: Array<[RegExp, string]> = [
     'oneroof lost access to the project folder. The user needs to choose the folder again in the Code block, then call put_online again.'
   ],
   [
-    /ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network|offline/i,
+    /ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network|offline|fetch failed/i,
     "This computer couldn't reach the internet. Check the connection, then call put_online again."
+  ],
+  [
+    /limiting requests|didn't answer properly|try again in a/i,
+    "It's temporary on the service's side. Wait a few minutes, then call put_online again."
   ],
   [
     /already (being pushed|deploying)|busy/i,

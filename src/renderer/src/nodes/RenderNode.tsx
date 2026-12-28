@@ -155,6 +155,12 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
     }
   }
 
+  // Opens Render's key page in the browser; copying the key there is enough
+  async function getKey(): Promise<void> {
+    const u = await window.oneroof.render.openKeys().catch(() => null)
+    if (u) setAuth({ status: 'signed-in', name: u.name })
+  }
+
   async function loadServices(): Promise<void> {
     setServices(null)
     try {
@@ -208,10 +214,10 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
         {(auth.status === 'signed-out' || auth.status === 'saving') && (
           <>
             <p className="hint">
-              Render runs your backend. Create an API key in Render&apos;s settings (opens in your
-              browser) and paste it here once.
+              Render runs your backend. Create an API key in Render (opens in your browser) and copy
+              it: oneroof picks it up by itself. Or paste it here.
             </p>
-            <button className="nodrag btn-link" onClick={() => window.oneroof.render.openKeys()}>
+            <button className="nodrag btn-link" onClick={() => void getKey()}>
               Get an API key
             </button>
             <input

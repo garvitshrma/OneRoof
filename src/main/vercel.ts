@@ -1,6 +1,7 @@
+import { bringBack, openInBrowser, whenBack } from './browser-sign-in'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { spawn, type ChildProcess } from 'child_process'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 // Everything Vercel-related goes through this module (abstraction boundary).
@@ -96,16 +97,36 @@ const lastLine = (output: string): string =>
     .filter((l) => l && !/^[-\\|/⠁-⣿]$/.test(l))
     .pop() ?? 'Vercel CLI failed'
 
+// Who is signed in. null only when the CLI says nobody is; a network hiccup
+// keeps the last known account, so oneroof doesn't look signed out.
+const vercelUserFile = (): string => join(app.getPath('userData'), 'vercel-user.json')
+
 async function whoami(): Promise<VercelUser | null> {
   const { done } = runVercel(['whoami'])
   const { code, output } = await done
-  if (code !== 0) return null
+  if (code !== 0) {
+    if (/not logged in|no existing credentials|log ?in|credentials/i.test(output)) {
+      rmSync(vercelUserFile(), { force: true })
+      return null
+    }
+    try {
+      return JSON.parse(readFileSync(vercelUserFile(), 'utf8')) as VercelUser
+    } catch {
+      return null
+    }
+  }
   const lines = output
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
   const username = lines.pop()
-  return username ? { username } : null
+  if (!username) return null
+  try {
+    writeFileSync(vercelUserFile(), JSON.stringify({ username }))
+  } catch {
+    /* only a cache */
+  }
+  return { username }
 }
 
 // --- Sign-in session (one at a time) ---
@@ -113,15 +134,11 @@ async function whoami(): Promise<VercelUser | null> {
 type LoginSession = {
   child: ChildProcess
   done: Promise<RunResult>
-  window: BrowserWindow | null
+  appWindow: BrowserWindow | null // oneroof's window, brought back after approval
   cancelled: boolean
 }
 
 let pending: LoginSession | null = null
-
-function closeLoginWindow(): void {
-  if (pending?.window && !pending.window.isDestroyed()) pending.window.close()
-}
 
 // --- Vercel REST API, called through the CLI's `vercel api` (it handles login + refresh) ---
 
@@ -462,12 +479,11 @@ export async function latestDeployment(projectId: string): Promise<LatestDeploym
 export function registerVercelIpc(): void {
   ipcMain.handle('vercel:get-user', () => whoami())
 
-  // Step 1: start `vercel login`, catch its approval link, show it in an in-app window
+  // Step 1: start `vercel login`, catch its approval link, open it in the browser
   ipcMain.handle('vercel:start-sign-in', async (event) => {
     if (pending) {
       pending.cancelled = true
       pending.child.kill()
-      closeLoginWindow()
       pending = null
     }
 
@@ -492,32 +508,15 @@ export function registerVercelIpc(): void {
       )
     ])
 
-    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined
-    const window = new BrowserWindow({
-      width: 520,
-      height: 760,
-      parent,
-      title: 'Sign in to Vercel',
-      autoHideMenuBar: true,
-      webPreferences: { partition: 'persist:vercel' }
-    })
-    window.loadURL(url)
-
+    // Open Vercel's approval page in the user's own browser
     const session: LoginSession = {
       child: run.child,
       done: run.done,
-      window,
+      appWindow: BrowserWindow.fromWebContents(event.sender),
       cancelled: false
     }
     pending = session
-    window.on('closed', () => {
-      session.window = null
-      // Closing the window before approving means "cancel"
-      if (pending === session && session.child.exitCode === null) {
-        session.cancelled = true
-        session.child.kill()
-      }
-    })
+    await openInBrowser(url)
     return { ok: true }
   })
 
@@ -529,9 +528,9 @@ export function registerVercelIpc(): void {
       const { code, output } = await session.done
       if (session.cancelled) throw new Error('Sign-in cancelled')
       if (code !== 0) throw new Error(lastLine(output))
+      bringBack(session.appWindow)
       return await whoami()
     } finally {
-      closeLoginWindow()
       if (pending === session) pending = null
     }
   })
@@ -540,10 +539,10 @@ export function registerVercelIpc(): void {
     if (!pending) return
     pending.cancelled = true
     pending.child.kill()
-    closeLoginWindow()
   })
 
   ipcMain.handle('vercel:sign-out', async () => {
+    rmSync(vercelUserFile(), { force: true })
     await runVercel(['logout']).done
   })
 
@@ -578,19 +577,11 @@ export function registerVercelIpc(): void {
     }
   })
 
-  // One-time step: let Vercel's GitHub app see the user's repos.
-  // Uses the same window session as GitHub sign-in, so they're usually already logged in.
-  ipcMain.handle('vercel:open-github-access', (event) => {
-    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined
-    const window = new BrowserWindow({
-      width: 900,
-      height: 800,
-      parent,
-      title: 'Give Vercel access to GitHub',
-      autoHideMenuBar: true,
-      webPreferences: { partition: 'persist:github' }
-    })
-    window.loadURL('https://github.com/apps/vercel/installations/new')
-    return new Promise<void>((resolve) => window.on('closed', () => resolve()))
+  // One-time step: let Vercel's GitHub app see the user's repos. Opens in the
+  // user's browser (signed in to GitHub already); resolves when they come back.
+  ipcMain.handle('vercel:open-github-access', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    await openInBrowser('https://github.com/apps/vercel/installations/new')
+    await whenBack(win)
   })
 }

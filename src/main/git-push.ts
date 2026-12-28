@@ -137,7 +137,16 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
 
   report('Checking your GitHub account…')
   const userRes = await gh(token, '/user')
-  if (!userRes.ok) throw new Error('Your GitHub sign-in has expired. Please sign in again.')
+  if (!userRes.ok) {
+    // 401 means GitHub no longer accepts the token: it was revoked, or replaced
+    // (GitHub keeps only the 10 newest sign-ins per person for an app).
+    // Anything else is temporary, so don't send people to sign in again for it.
+    if (userRes.status === 401)
+      throw new Error('GitHub no longer accepts your sign-in. Please sign in to GitHub again.')
+    if (userRes.status === 403 || userRes.status === 429)
+      throw new Error('GitHub is limiting requests right now. Try again in a few minutes.')
+    throw new Error(`GitHub didn't answer properly (${userRes.status}). Try again in a minute.`)
+  }
   const user = await userRes.json()
   const owner: string = user.login
 

@@ -251,7 +251,9 @@ declare global {
         getUser: () => Promise<{ name: string; ownerId: string } | null>
         setKey: (key: string) => Promise<{ name: string; ownerId?: string }>
         signOut: () => Promise<void>
-        openKeys: () => Promise<void>
+        // Opens Render's key page; resolves with the account once a copied key is saved
+        openKeys: () => Promise<{ name: string; ownerId?: string } | null>
+        stopWatching: () => Promise<void>
         listServices: () => Promise<RenderService[]>
         getService: (serviceId: string) => Promise<RenderService>
         findService: (name: string) => Promise<RenderService | null>
