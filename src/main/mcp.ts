@@ -181,6 +181,51 @@ function describe(p: Project): string {
 }
 
 // Start the same checklist as the "Save and update" button, then follow it
+// Turn a failed step into something the editor can act on: what went wrong and
+// what the user has to do (often a sign-in only they can do, in oneroof).
+// Editors pass this on to the user, so it says "the user", not "you".
+const NEXT_STEPS: Array<[RegExp, string]> = [
+  [
+    /github sign-in has expired|sign in to github|bad credentials|github.*401/i,
+    'The user needs to sign in to GitHub again in oneroof (the GitHub block, then Sign in). Ask them to do that, then call put_online again.'
+  ],
+  [
+    /NEEDS_GITHUB_ACCESS|access to (the|this) (github )?repo/i,
+    "Vercel can't see this GitHub repo yet. The user needs to give Vercel access to it on GitHub (oneroof's Vercel block has the link). Ask them to, then call put_online again."
+  ],
+  [
+    /vercel.*(log ?in|sign ?in|token|not authorized|forbidden)|(log ?in|sign ?in).*vercel/i,
+    'The user needs to sign in to Vercel again in oneroof (the Vercel block, then Sign in). Ask them to do that, then call put_online again.'
+  ],
+  [
+    /render.*(api key|sign in)|sign in to render/i,
+    "The user needs to add a new Render API key in oneroof (the Render block). Ask them to do that, then call put_online again. Don't ask them to paste the key in chat."
+  ],
+  [
+    /choose this folder again/i,
+    'oneroof lost access to the project folder. The user needs to choose the folder again in the Code block, then call put_online again.'
+  ],
+  [
+    /ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network|offline/i,
+    "This computer couldn't reach the internet. Check the connection, then call put_online again."
+  ],
+  [
+    /already (being pushed|deploying)|busy/i,
+    'Another run is still going. Wait a minute, check with get_status, then try again.'
+  ],
+  [
+    /build|deploy|error|failed/i,
+    'Call get_status for the build log and the error, fix the code, then call put_online again.'
+  ]
+]
+
+function explainFailure(step: string | undefined, error: string | undefined): string {
+  let what = (error ?? 'unknown error').trim().replace(/\.+$/, '')
+  if (what === 'NEEDS_GITHUB_ACCESS') what = 'Vercel has no access to this GitHub repo'
+  const next = NEXT_STEPS.find(([re]) => re.test(what))?.[1]
+  return `Step "${step ?? 'unknown'}" failed: ${what}. ${next ?? 'The user can open oneroof to see the details.'} Nothing after this step ran.`
+}
+
 async function runChecklist(p: Project, message?: string): Promise<string> {
   const busy = (await projects()).find((x) => x.status === 'busy')
   if (busy) throw new ToolError(`oneroof is busy with ${busy.title}. Try again when it's done.`)
@@ -198,9 +243,7 @@ async function runChecklist(p: Project, message?: string): Promise<string> {
       return `Done. ${now?.title} is ${STATUS[now?.status ?? 'online']}${now?.website ? ` at ${now.website}` : ''}.`
     }
     if (seenRunning && pr?.state === 'error') {
-      throw new ToolError(
-        `Step "${pr.step}" failed: ${pr.error ?? 'unknown error'}. Open oneroof to see the details.`
-      )
+      throw new ToolError(explainFailure(pr.step, pr.error))
     }
   }
   const now = (await projects()).find((x) => x.codeId === p.codeId)
