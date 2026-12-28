@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import Logo from './Logo'
+import SetupTour from './SetupTour'
 import { BlockIcon } from '../nodes/icons'
 import { cleanError } from '../commands'
 import { describePlan, type ProjectScan } from '../setup/smartCanvas'
 
-// First run: connect your accounts once, pick a folder, get a ready canvas.
-// Also opened later (at the folder step) to put another folder online.
+// First run: pick a folder, connect only the accounts that project needs,
+// get a ready canvas. Also opened later (at the folder step) to put another
+// folder online. Accounts are asked for when they're needed, with the reason,
+// never all up front.
 
 export type SetupStart = 'welcome' | 'folder'
-type Step = 'welcome' | 'accounts' | 'folder'
+type Step = 'welcome' | 'tour' | 'folder'
 
 type Account = {
   state: 'checking' | 'out' | 'busy' | 'in'
@@ -56,7 +59,7 @@ export default function SetupWizard({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const steps: Step[] = start === 'welcome' ? ['welcome', 'accounts', 'folder'] : ['folder']
+  const steps: Step[] = start === 'welcome' ? ['welcome', 'tour', 'folder'] : ['folder']
 
   return (
     <div className="setup-backdrop" role="dialog" aria-modal="true" aria-label="Set up oneroof">
@@ -79,48 +82,23 @@ export default function SetupWizard({
             <Logo size={64} />
             <h1>Let&apos;s put your project online</h1>
             <p>
-              Connect your accounts once, then pick a folder. oneroof lays out everything it needs
-              and puts it online with one button. About two minutes.
+              Pick your project folder. oneroof looks inside, asks only for the accounts that
+              project needs, and puts it online with one button. About two minutes.
             </p>
-            <button className="btn btn--primary setup-main" onClick={() => setStep('accounts')}>
-              Get started
+            <button className="btn btn--primary setup-main" onClick={() => setStep('tour')}>
+              Show me around
+            </button>
+            <button className="btn-link" onClick={() => setStep('folder')}>
+              Skip to picking a folder
             </button>
           </section>
         )}
 
-        {step === 'accounts' && (
-          <section className="setup-body">
-            <h1>Connect your accounts</h1>
-            <p className="setup-lede">
-              oneroof works with your own accounts, so everything stays yours. You only do this
-              once.
-            </p>
-            <div className="setup-accounts">
-              <GithubRow state={github} setState={setGithub} />
-              <VercelRow state={vercel} setState={setVercel} />
-              <RenderRow state={render} setState={setRender} />
-            </div>
-            <footer className="setup-foot">
-              <span className="setup-foot-note">
-                {github.state === 'in'
-                  ? 'You can connect the others later, from their blocks.'
-                  : 'GitHub is needed: it keeps the copy of your code that goes online.'}
-              </span>
-              <button
-                className="btn btn--primary"
-                disabled={github.state !== 'in'}
-                onClick={() => setStep('folder')}
-              >
-                Continue
-              </button>
-            </footer>
-          </section>
-        )}
+        {step === 'tour' && <SetupTour onDone={() => setStep('folder')} />}
 
         {step === 'folder' && (
           <FolderStep
-            vercelIn={vercel.state === 'in'}
-            renderIn={render.state === 'in'}
+            accounts={{ github, setGithub, vercel, setVercel, render, setRender }}
             onBuild={onBuild}
           />
         )}
@@ -173,9 +151,9 @@ function Row({
   )
 }
 
-type RowProps = { state: Account; setState: (a: Account) => void }
+type RowProps = { state: Account; setState: (a: Account) => void; why?: string }
 
-function GithubRow({ state, setState }: RowProps): React.JSX.Element {
+function GithubRow({ state, setState, why }: RowProps): React.JSX.Element {
   const [code, setCode] = useState<string | null>(null)
   async function connect(): Promise<void> {
     try {
@@ -199,7 +177,7 @@ function GithubRow({ state, setState }: RowProps): React.JSX.Element {
     }
   }
   return (
-    <Row type="github" name="GitHub" what="Keeps a safe copy of your code" state={state}>
+    <Row type="github" name="GitHub" what={why ?? 'Keeps a safe copy of your code'} state={state}>
       {state.state === 'busy' ? (
         <div className="setup-busy">
           {code && <span className="device-code setup-code">{code}</span>}
@@ -220,7 +198,7 @@ function GithubRow({ state, setState }: RowProps): React.JSX.Element {
   )
 }
 
-function VercelRow({ state, setState }: RowProps): React.JSX.Element {
+function VercelRow({ state, setState, why }: RowProps): React.JSX.Element {
   async function connect(): Promise<void> {
     try {
       setState({ state: 'busy', note: 'Vercel opened in your browser. Approve oneroof there.' })
@@ -236,7 +214,7 @@ function VercelRow({ state, setState }: RowProps): React.JSX.Element {
     }
   }
   return (
-    <Row type="vercel" name="Vercel" what="Puts websites online" state={state}>
+    <Row type="vercel" name="Vercel" what={why ?? 'Puts websites online'} state={state}>
       {state.state === 'busy' ? (
         <button className="btn-link" onClick={() => window.oneroof.vercel.cancelSignIn()}>
           Cancel
@@ -254,7 +232,7 @@ function VercelRow({ state, setState }: RowProps): React.JSX.Element {
   )
 }
 
-function RenderRow({ state, setState }: RowProps): React.JSX.Element {
+function RenderRow({ state, setState, why }: RowProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState('')
   async function getKey(): Promise<void> {
@@ -278,7 +256,7 @@ function RenderRow({ state, setState }: RowProps): React.JSX.Element {
   }
   return (
     <>
-      <Row type="render" name="Render" what="Runs backends, free plan (optional)" state={state}>
+      <Row type="render" name="Render" what={why ?? 'Runs backends, free plan'} state={state}>
         {!open && (
           <button
             className="btn btn--secondary"
@@ -322,13 +300,20 @@ function RenderRow({ state, setState }: RowProps): React.JSX.Element {
   )
 }
 
+type Accounts = {
+  github: Account
+  setGithub: (a: Account) => void
+  vercel: Account
+  setVercel: (a: Account) => void
+  render: Account
+  setRender: (a: Account) => void
+}
+
 function FolderStep({
-  vercelIn,
-  renderIn,
+  accounts,
   onBuild
 }: {
-  vercelIn: boolean
-  renderIn: boolean
+  accounts: Accounts
   // Hands the folder back: the canvas builds it once this window has closed
   onBuild: (folderPath: string, scan: ProjectScan, goOnline: boolean) => void
 }): React.JSX.Element {
@@ -365,7 +350,39 @@ function FolderStep({
   }
   const hosts = !!scan && (!!scan.website || !!scan.backend)
 
-  const website = !!scan?.website
+  // Only the accounts this folder needs, each with the reason
+  const needs = scan
+    ? [
+        {
+          id: 'github',
+          why: scan.remote
+            ? `To save your code to ${scan.remote.owner}/${scan.remote.repo}`
+            : 'To keep a safe copy of your code',
+          done: accounts.github.state === 'in'
+        },
+        ...(scan.website
+          ? [
+              {
+                id: 'vercel',
+                why: `To put your ${scan.website.framework} online`,
+                done: accounts.vercel.state === 'in'
+              }
+            ]
+          : []),
+        ...(scan.backend
+          ? [
+              {
+                id: 'render',
+                why: `To run your ${scan.backend.framework} backend`,
+                done: accounts.render.state === 'in'
+              }
+            ]
+          : [])
+      ]
+    : []
+  const missing = needs.filter((n) => !n.done)
+  const ready = !!scan && missing.length === 0
+
   const heads: string[] = []
   if (scan?.appKind) {
     heads.push(
@@ -381,10 +398,6 @@ function FolderStep({
       `There's a website in ${scan.websiteElsewhere}/. oneroof puts websites online from the top of the folder for now, so pick ${scan.websiteElsewhere}/ itself if that's what you want online.`
     )
   }
-  if (website && !vercelIn)
-    heads.push('Connect Vercel (from its block) before putting the website online.')
-  if (scan?.backend && !renderIn)
-    heads.push('Connect Render (from its block) before starting the backend.')
 
   return (
     <section className="setup-body">
@@ -437,6 +450,43 @@ function FolderStep({
           ))}
         </div>
       )}
+      {scan && (
+        <div className="setup-needs">
+          <h2>
+            {missing.length === 0
+              ? 'Accounts: all connected'
+              : missing.length === needs.length
+                ? `Connect ${needs.length === 1 ? 'one account' : `${needs.length} accounts`} for this project`
+                : `Connect ${missing.length === 1 ? 'one more account' : `${missing.length} more accounts`}`}
+          </h2>
+          <div className="setup-accounts">
+            {needs.map((n) =>
+              n.id === 'github' ? (
+                <GithubRow
+                  key={n.id}
+                  state={accounts.github}
+                  setState={accounts.setGithub}
+                  why={n.why}
+                />
+              ) : n.id === 'vercel' ? (
+                <VercelRow
+                  key={n.id}
+                  state={accounts.vercel}
+                  setState={accounts.setVercel}
+                  why={n.why}
+                />
+              ) : (
+                <RenderRow
+                  key={n.id}
+                  state={accounts.render}
+                  setState={accounts.setRender}
+                  why={n.why}
+                />
+              )
+            )}
+          </div>
+        </div>
+      )}
       {error && <p className="setup-error">{error}</p>}
 
       <footer className="setup-foot">
@@ -445,7 +495,8 @@ function FolderStep({
         </button>
         <button
           className="btn btn--primary setup-go"
-          disabled={!scan || !!busy}
+          disabled={!ready || !!busy}
+          title={scan && !ready ? 'Connect the accounts above first' : undefined}
           onClick={() => build(true)}
         >
           {hosts ? 'Put it online' : 'Save to GitHub'}

@@ -14,6 +14,7 @@ import { registerWiringIpc } from './wiring'
 import { registerScanIpc } from './scan'
 import { registerQuickIpc, setupQuick, showMainWindow } from './quick'
 import { registerMcpIpc, setupMcp } from './mcp'
+import { registerResetIpc, runPendingReset } from './reset'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
 import icon from '../../resources/window.png?asset'
@@ -141,6 +142,10 @@ if (!gotLock) {
   if (!installerEvent) app.quit()
 } else app.on('second-instance', () => showMainWindow())
 
+// A "Start fresh" or "Bring back my setup" asked for at the last quit. Only the
+// copy that holds the lock moves files, and before anything has opened them.
+if (gotLock && !installerEvent) runPendingReset()
+
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
@@ -168,6 +173,7 @@ app.whenReady().then(() => {
   registerScanIpc()
   registerQuickIpc()
   registerMcpIpc()
+  registerResetIpc()
 
   // The window's own colours (title bar buttons, background) follow the theme
   ipcMain.on('app:theme', (e, theme: unknown) => {

@@ -22,7 +22,7 @@ import { writeJsonAtomic } from './storage'
 // the main window, which runs the same checklist as the canvas.
 
 type QuickSettings = { shortcut: string; pill: boolean; sound: boolean; toldAboutTray: boolean }
-type Via = 'shortcut' | 'hover' | 'tray'
+type Via = 'shortcut' | 'hover' | 'tray' | 'click'
 const DEFAULTS: QuickSettings = {
   shortcut: 'CommandOrControl+Shift+O',
   pill: true,
@@ -107,7 +107,16 @@ function createQuick(): BrowserWindow {
     })
   )
   win.setAlwaysOnTop(true, 'pop-up-menu')
-  win.on('blur', () => hideQuick())
+  // Clicking into a panel that opened on hover keeps it open like a normal one
+  win.on('focus', () => {
+    hover.pinned = true
+  })
+  // Clicking elsewhere closes it, but not the focus wobble Windows does right
+  // after a window appears
+  win.on('blur', () => {
+    if (Date.now() - hover.shownAt < 300) return
+    hideQuick()
+  })
   win.on('hide', () => {
     if (alive(catcher)) catcher.hide()
   })
@@ -134,7 +143,20 @@ function createCatcher(): BrowserWindow {
   return win
 }
 
+// Windows keeps the last picture of a hidden window and shows it for a frame
+// when the window comes back. So before hiding, the panel and the fog are made
+// invisible and given a frame to paint; the next show then starts from nothing
+// and the fade-in is smooth instead of blinking.
+let hideGen = 0
+const NEXT_FRAME =
+  'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))'
+
 function showQuick(via: Via): void {
+  hideGen++ // cancels a hide that's still waiting for its frame
+  hover.open = via === 'hover'
+  hover.pinned = via !== 'hover'
+  hover.outSince = 0
+  hover.shownAt = Date.now()
   if (!alive(quick)) quick = createQuick()
   if (!alive(catcher)) catcher = createCatcher()
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
@@ -147,26 +169,127 @@ function showQuick(via: Via): void {
     height
   })
   catcher.setBounds(display.bounds)
-  catcher.showInactive()
-  quick.show()
-  quick.focus()
+  // Bring the fog back and replay its fade (it was blanked before hiding)
+  const gen = hideGen
+  const c = catcher
+  void c.webContents
+    .executeJavaScript(
+      `(() => { const f = document.querySelector('.catch-fog'); if (f) { f.style.opacity = ''; f.style.animation = 'none'; void f.offsetWidth; f.style.animation = '' } })()`
+    )
+    .catch(() => undefined)
+    .then(() => {
+      if (gen === hideGen && alive(c)) c.showInactive()
+    })
+  // Opened by hover: show it without taking focus, so the app you're in keeps
+  // it (Windows often snaps focus back, which used to close the panel at once).
+  // Opened on purpose: focus it, ready to type.
+  if (via === 'hover') quick.showInactive()
+  else {
+    quick.show()
+    quick.focus()
+  }
   quick.moveTop()
   if (alive(pill)) pill.hide()
   quick.webContents.send('quick:shown', { via })
 }
 
 function hideQuick(): void {
-  if (alive(quick) && quick.isVisible()) {
-    quick.webContents.send('quick:hidden')
-    quick.hide()
-  }
-  if (alive(catcher)) catcher.hide()
+  const gen = ++hideGen
+  hover.open = false
+  hover.pinned = false
+  hover.armed = false // the pill waits until the mouse has left it before opening again
+  const q = alive(quick) && quick.isVisible() ? quick : null
+  const c = alive(catcher) && catcher.isVisible() ? catcher : null
+  if (q) q.webContents.send('quick:hidden')
   if (settings.pill && alive(pill)) pill.showInactive()
+  if (!q && !c) return
+  const blank = (w: BrowserWindow, selector: string): Promise<unknown> =>
+    w.webContents
+      .executeJavaScript(
+        `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) el.style.opacity = '0'; return ${NEXT_FRAME} })()`
+      )
+      .catch(() => undefined)
+  const painted = Promise.all([q && blank(q, '.quick'), c && blank(c, '.catch-fog')])
+  const atMost = new Promise((r) => setTimeout(r, 120)) // never hang the hide
+  void Promise.race([painted, atMost]).then(() => {
+    if (gen !== hideGen) return // shown again meanwhile
+    if (q && alive(q)) q.hide()
+    if (c && alive(c)) c.hide()
+  })
 }
 
 function toggleQuick(via: Via): void {
   if (alive(quick) && quick.isVisible()) hideQuick()
   else showQuick(via)
+}
+
+// ───── Hover: one place decides ─────
+// Mouse events on see-through windows are unreliable on Windows (clear pixels
+// let the mouse through, so it seems to arrive and leave several times). So
+// oneroof watches where the cursor actually is:
+//   - resting on the pill for a moment opens the panel, with one blub
+//   - a panel opened that way closes once the mouse has been away from it (and
+//     from the strip above it) for a moment, unless you clicked into it
+//   - after it closes, the pill only opens again once the mouse has left it
+const hover = {
+  open: false, // the panel is showing because of a hover
+  pinned: false, // you clicked into it (or opened it on purpose): it stays
+  armed: true, // the pill may open the panel
+  since: 0, // when the mouse arrived on the pill
+  outSince: 0, // when the mouse left a hover-opened panel
+  shownAt: 0,
+  lastBlub: 0
+}
+const HOVER_OPEN_MS = 200
+const HOVER_CLOSE_MS = 450
+let hoverPoll: ReturnType<typeof setInterval> | null = null
+
+type Box = { x: number; y: number; width: number; height: number }
+const inside = (p: { x: number; y: number }, b: Box, pad = 0): boolean =>
+  p.x >= b.x - pad && p.x < b.x + b.width + pad && p.y >= b.y - pad && p.y < b.y + b.height + pad
+
+function hoverTick(): void {
+  const p = screen.getCursorScreenPoint()
+  const now = Date.now()
+  const panelUp = alive(quick) && quick.isVisible()
+
+  if (!panelUp) {
+    const onPill = alive(pill) && pill.isVisible() && inside(p, pill.getBounds(), 2)
+    if (!onPill) {
+      hover.armed = true
+      hover.since = 0
+      return
+    }
+    if (!hover.armed) return
+    if (!hover.since) {
+      hover.since = now
+      if (settings.sound && now - hover.lastBlub > 1200) {
+        hover.lastBlub = now
+        pill?.webContents.send('pill:blub')
+      }
+    } else if (now - hover.since >= HOVER_OPEN_MS) {
+      hover.armed = false
+      hover.since = 0
+      showQuick('hover')
+    }
+    return
+  }
+
+  if (!hover.open || hover.pinned) return
+  const panel = quick!.getBounds()
+  // The panel, plus the strip between it and the top of the screen (where the pill was)
+  const strip = { x: panel.x, y: panel.y - 40, width: panel.width, height: 40 }
+  if (inside(p, panel, 6) || inside(p, strip)) {
+    hover.outSince = 0
+  } else if (!hover.outSince) {
+    hover.outSince = now
+  } else if (now - hover.outSince >= HOVER_CLOSE_MS) {
+    hideQuick()
+  }
+}
+
+function startHoverPoll(): void {
+  if (!hoverPoll) hoverPoll = setInterval(hoverTick, 60)
 }
 
 // ───── Hover pill ─────
@@ -191,6 +314,7 @@ function createPill(): void {
   pill.setAlwaysOnTop(true, 'floating')
   pill.once('ready-to-show', () => pill?.showInactive())
   load(pill, 'pill')
+  startHoverPoll()
 }
 function destroyPill(): void {
   if (alive(pill)) pill.destroy()
@@ -285,6 +409,7 @@ export function setupQuick(mainWindow: BrowserWindow): void {
   })
   app.on('before-quit', () => {
     quitting = true
+    if (hoverPoll) clearInterval(hoverPoll)
     if (alive(catcher)) catcher.destroy()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
@@ -332,7 +457,7 @@ export function mainWindowRef(): BrowserWindow | null {
 }
 
 export function registerQuickIpc(): void {
-  ipcMain.on('quick:open', () => showQuick('hover'))
+  ipcMain.on('quick:open', () => showQuick('click')) // a click on the pill: open and focus
   ipcMain.on('quick:hide', () => hideQuick())
   ipcMain.on('quick:quit', () => {
     quitting = true

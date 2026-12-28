@@ -204,6 +204,10 @@ declare global {
       }
       app: {
         setTheme: (theme: 'dark' | 'light') => void
+        // "Start fresh" moves everything into a backup and restarts; restore brings it back
+        resetInfo: () => Promise<{ canRestore: boolean; since?: number | null }>
+        reset: () => Promise<void>
+        restore: () => Promise<void>
       }
       mcp: {
         get: () => Promise<McpState>
@@ -232,8 +236,11 @@ declare global {
           sound?: boolean
         }) => Promise<QuickSettings>
         onState: (callback: (state: QuickState) => void) => () => void
-        onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' }) => void) => () => void
+        onShown: (
+          callback: (info: { via: 'shortcut' | 'hover' | 'tray' | 'click' }) => void
+        ) => () => void
         onHidden: (callback: () => void) => () => void
+        onBlub: (callback: () => void) => () => void
         onPut: (
           callback: (req: { codeId: string; message?: string; canvasId?: string }) => void
         ) => () => void

@@ -44,7 +44,10 @@ const api = {
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
   app: {
-    setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme)
+    setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme),
+    resetInfo: () => ipcRenderer.invoke('app:reset-info'),
+    reset: () => ipcRenderer.invoke('app:reset'),
+    restore: () => ipcRenderer.invoke('app:restore')
   },
   mcp: {
     get: () => ipcRenderer.invoke('mcp:get'),
@@ -82,10 +85,10 @@ const api = {
       ipcRenderer.on('quick:state', listener)
       return () => ipcRenderer.removeListener('quick:state', listener)
     },
-    onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' }) => void) => {
+    onShown: (callback: (info: { via: 'shortcut' | 'hover' | 'tray' | 'click' }) => void) => {
       const listener = (
         _e: Electron.IpcRendererEvent,
-        info: { via: 'shortcut' | 'hover' | 'tray' }
+        info: { via: 'shortcut' | 'hover' | 'tray' | 'click' }
       ): void => callback(info ?? { via: 'shortcut' })
       ipcRenderer.on('quick:shown', listener)
       return () => ipcRenderer.removeListener('quick:shown', listener)
@@ -94,6 +97,12 @@ const api = {
       const listener = (): void => callback()
       ipcRenderer.on('quick:hidden', listener)
       return () => ipcRenderer.removeListener('quick:hidden', listener)
+    },
+    // The pill: oneroof says when to play the hover sound (once per visit)
+    onBlub: (callback: () => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('pill:blub', listener)
+      return () => ipcRenderer.removeListener('pill:blub', listener)
     },
     onPut: (callback: (req: { codeId: string; message?: string; canvasId?: string }) => void) => {
       const listener = (

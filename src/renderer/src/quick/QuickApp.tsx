@@ -54,8 +54,6 @@ export default function QuickApp(): React.JSX.Element {
   const card = useRef<HTMLDivElement>(null)
   const askBox = useRef<HTMLInputElement>(null)
   const visible = useRef(false)
-  const byHover = useRef(false)
-  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const projectsRef = useRef<Project[]>([])
 
   // Check each project's latest website and backend deploy
@@ -103,7 +101,6 @@ export default function QuickApp(): React.JSX.Element {
     })
     const offShown = window.oneroof.quick.onShown(({ via }) => {
       visible.current = true
-      byHover.current = via === 'hover'
       setHello(greeting())
       const el = card.current
       if (el) {
@@ -123,11 +120,11 @@ export default function QuickApp(): React.JSX.Element {
         .then((s) => setHasAiKey(s.hasKey))
         .catch(() => {})
       void checkLive()
-      setTimeout(() => askBox.current?.focus(), 20)
+      // Opened by hover: don't jump into the Ask box (the panel isn't focused yet)
+      if (via !== 'hover') setTimeout(() => askBox.current?.focus(), 20)
     })
     const offHidden = window.oneroof.quick.onHidden(() => {
       visible.current = false
-      clearTimeout(leaveTimer.current)
       if (card.current) card.current.style.opacity = '0'
     })
     // Keep the status fresh while the tab is open
@@ -176,16 +173,7 @@ export default function QuickApp(): React.JSX.Element {
 
   return (
     <div className="quick-wrap">
-      <div
-        className="quick"
-        ref={card}
-        onPointerDown={() => (byHover.current = false)}
-        onMouseEnter={() => clearTimeout(leaveTimer.current)}
-        onMouseLeave={() => {
-          if (!byHover.current) return
-          leaveTimer.current = setTimeout(() => window.oneroof.quick.hide(), 400)
-        }}
-      >
+      <div className="quick" ref={card}>
         <header className="quick-top">
           <button
             className="quick-icon"

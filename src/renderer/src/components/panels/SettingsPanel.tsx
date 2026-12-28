@@ -3,6 +3,7 @@ import { setOpen } from '../../stores/ai'
 import { setThemeChoice, themeChoice, type ThemeChoice } from '../../theme'
 import Panel, { Soon } from './Panel'
 import AiEditorsSettings from './AiEditorsSettings'
+import { confirmDialog } from '../confirm'
 
 // Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -22,6 +23,61 @@ function toAccelerator(e: KeyboardEvent): string | null {
   }
   const k = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
   return [...mods, k].join('+')
+}
+
+// Start fresh: see oneroof as a new user does. Everything goes into a backup
+// (nothing is deleted) and can be brought back from here.
+function FreshStartRow(): React.JSX.Element {
+  const [info, setInfo] = useState<{ canRestore: boolean; since?: number | null } | null>(null)
+  useEffect(() => {
+    window.oneroof.app
+      .resetInfo()
+      .then(setInfo)
+      .catch(() => setInfo({ canRestore: false }))
+  }, [])
+
+  async function fresh(): Promise<void> {
+    const yes = await confirmDialog({
+      title: 'Start oneroof fresh?',
+      body: 'oneroof restarts as if it was just installed: signed out, no projects, first-run setup. Nothing is deleted. Your projects, sign-ins and settings go into a backup, and you can bring them back here.',
+      confirmLabel: 'Start fresh'
+    })
+    if (yes) await window.oneroof.app.reset()
+  }
+  async function restore(): Promise<void> {
+    const yes = await confirmDialog({
+      title: 'Bring back your setup?',
+      body: 'oneroof restarts with the projects, sign-ins and settings you had before starting fresh. Anything made since is kept in a backup.',
+      confirmLabel: 'Bring it back'
+    })
+    if (yes) await window.oneroof.app.restore()
+  }
+
+  const since =
+    info?.since != null
+      ? new Date(info.since).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+      : null
+  return (
+    <div className="settings-row">
+      <div>
+        <strong>Start fresh</strong>
+        <span>
+          See oneroof the way a new user does. Everything is kept in a backup.
+          {info?.canRestore && since && ` Last backup: ${since}.`}
+        </span>
+      </div>
+      <div className="settings-actions">
+        {info?.canRestore && (
+          <button className="btn btn--secondary" onClick={() => void restore()}>
+            Bring back my setup
+          </button>
+        )}
+        <button className="btn btn--secondary" onClick={() => void fresh()}>
+          Start fresh
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function ThemeRow(): React.JSX.Element {
@@ -163,6 +219,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }): Rea
         </button>
       </div>
       <ThemeRow />
+      <FreshStartRow />
       <Soon title="Updates">Check for new versions of oneroof and install them in one click.</Soon>
     </Panel>
   )

@@ -1895,11 +1895,11 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
   width: 54px;
   height: 5px;
   border-radius: 999px;
-  background: rgba(20, 20, 22, 0.85);
+  background: #000; /* solid black: no see-through glass */
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.3);
   transition: width 0.18s ease, height 0.18s ease, background 0.18s ease;
 }
-.pill-zone:hover .pill-bar { width: 84px; height: 7px; background: linear-gradient(90deg, #cfe0ff, #93b4fb); }
+.pill-zone:hover .pill-bar { width: 84px; height: 7px; }
 
 /* settings switch */
 .switch {
@@ -1947,7 +1947,7 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
 
 /* The pill stays black too, it just grows and brightens its edge */
 .pill-zone:hover .pill-bar {
-  background: #0b0b0c;
+  background: #000;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
@@ -2408,3 +2408,119 @@ html[data-theme='light'] .project-card.is-current { border-color: #a9c0f5; }
 .ai-editors-manual summary { cursor: pointer; font-size: 13px; color: var(--ink-3, #8a8a8e); }
 .ai-editors-manual summary:hover { color: var(--ink); }
 .ai-editors-manual[open] summary { margin-bottom: 8px; }
+
+/* Setup: only the accounts this project needs, under what oneroof found */
+.setup-needs { margin-top: 2px; }
+
+/* The whole pill window catches the mouse, not just the bar: fully clear
+   pixels let the mouse through on Windows, which made it enter twice */
+.pill-zone { background: rgba(0, 0, 0, 0.004); }
+.settings-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.settings-actions .btn { width: auto; }
+
+/* ═══════════ Setup tour: tabs, blocks and lines, the quick tab ═══════════ */
+.tour { gap: 16px; }
+.tour-stage {
+  height: 200px;
+  border-radius: 18px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.tour-text h1 { margin: 0 0 6px; }
+.tour-text p { margin: 0; color: var(--ink-soft); font-weight: 600; line-height: 1.55; min-height: 4.65em; }
+.tour-nav { display: flex; gap: 6px; }
+.tour-nav button {
+  width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px;
+  background: var(--hair-strong); cursor: pointer; transition: width 0.2s ease, background 0.2s ease;
+}
+.tour-nav button.is-on { width: 22px; background: var(--ink); }
+.tour-nav button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tour-buttons { display: flex; gap: 8px; }
+.tour .setup-foot { justify-content: space-between; align-items: center; }
+
+/* 1. tabs: the highlight moves along, and the canvas under it changes */
+.tp { width: 380px; display: grid; gap: 10px; }
+.tp-bar { display: flex; gap: 6px; align-items: center; }
+.tp-tab {
+  padding: 6px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 700;
+  color: var(--ink-soft); border: 1px solid transparent;
+  animation: tp-on 6s infinite;
+}
+.tp-tab--1 { animation-delay: 2s; }
+.tp-tab--2 { animation-delay: 4s; }
+.tp-plus { color: var(--ink-soft); font-weight: 700; padding: 0 6px; }
+@keyframes tp-on {
+  0%, 30% { color: var(--ink); background: var(--card); border-color: var(--hair-strong); }
+  36%, 100% { color: var(--ink-soft); background: transparent; border-color: transparent; }
+}
+.tp-canvas { position: relative; height: 92px; border-radius: 14px; border: 1px dashed var(--hair-strong); }
+.tp-scene {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0;
+  opacity: 0; animation: tp-scene 6s infinite;
+}
+.tp-scene--1 { animation-delay: 2s; }
+.tp-scene--2 { animation-delay: 4s; }
+@keyframes tp-scene {
+  0% { opacity: 0; transform: translateY(6px); }
+  5%, 30% { opacity: 1; transform: none; }
+  36%, 100% { opacity: 0; transform: translateY(-6px); }
+}
+.tp-line { width: 34px; height: 2px; background: var(--hair-strong); border-radius: 2px; margin: 0 6px; }
+
+/* 2. blocks appear, lines draw between them */
+.bp { width: 100%; max-width: 470px; height: auto; overflow: visible; }
+.bp-block { opacity: 0; animation: bp-in 0.45s cubic-bezier(0.2, 0.9, 0.25, 1.1) forwards; }
+@keyframes bp-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
+.bp-block { transform-box: fill-box; }
+.bp-card { fill: var(--card); stroke: var(--hair-strong); stroke-width: 1.2; }
+.bp-card--code { stroke: color-mix(in srgb, var(--code) 55%, transparent); }
+.bp-card--github { stroke: color-mix(in srgb, var(--github) 55%, transparent); }
+.bp-card--vercel { stroke: color-mix(in srgb, var(--vercel) 55%, transparent); }
+.bp-card--render { stroke: color-mix(in srgb, var(--render) 55%, transparent); }
+.bp-label { fill: var(--ink); font-size: 12.5px; font-weight: 700; }
+.bp-wire {
+  fill: none; stroke: var(--ink-soft); stroke-width: 2; stroke-linecap: round;
+  stroke-dasharray: 120; stroke-dashoffset: 120;
+  animation: bp-draw 0.45s ease-out forwards;
+}
+@keyframes bp-draw { to { stroke-dashoffset: 0; } }
+.bp-note { fill: var(--ink-soft); font-size: 11px; font-weight: 600; opacity: 0; animation: bp-fade 0.3s ease forwards; }
+@keyframes bp-fade { to { opacity: 1; } }
+
+/* 3. the pill, then the quick tab dropping out of it */
+.qp { display: grid; justify-items: center; gap: 12px; }
+.qp-screen {
+  position: relative; width: 330px; height: 150px; border-radius: 12px;
+  border: 1px solid var(--hair); background: color-mix(in srgb, var(--card) 40%, transparent);
+  display: grid; justify-items: center; align-content: start; padding-top: 6px;
+}
+.qp-pill {
+  width: 40px; height: 5px; border-radius: 999px; background: var(--hair-strong);
+  animation: qp-pill 0.6s ease 0.2s both;
+}
+@keyframes qp-pill { 50% { width: 62px; height: 7px; background: var(--ink-soft); } }
+.qp-panel {
+  margin-top: 8px; width: 260px; padding: 8px; border-radius: 14px;
+  background: #0b0b0c; border: 1px solid var(--hair-strong); display: grid; gap: 6px;
+  opacity: 0; animation: qp-drop 0.32s cubic-bezier(0.2, 0.9, 0.25, 1.12) 0.65s forwards;
+}
+@keyframes qp-drop { from { opacity: 0; transform: translateY(-10px) scale(0.96); } to { opacity: 1; transform: none; } }
+.qp-row { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 10px; background: #141416; }
+.qp-name { flex: 1; display: grid; font-size: 12px; font-weight: 700; color: #ececee; }
+.qp-name small { color: #7fd69a; font-size: 10.5px; font-weight: 600; }
+.qp-btn { font-size: 10.5px; font-weight: 700; padding: 5px 8px; border-radius: 999px; background: #dce8ff; color: #10131a; }
+.qp-kbd {
+  font: inherit; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 8px;
+  border: 1px solid var(--hair-strong); color: var(--ink-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-tab, .tp-scene, .bp-block, .bp-wire, .bp-note, .qp-pill, .qp-panel { animation: none; }
+  .tp-scene { opacity: 0; } .tp-scene--0 { opacity: 1; }
+  .tp-tab--0 { color: var(--ink); background: var(--card); border-color: var(--hair-strong); }
+  .bp-block, .bp-note, .qp-panel { opacity: 1; }
+  .bp-wire { stroke-dashoffset: 0; }
+}
