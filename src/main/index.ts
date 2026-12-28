@@ -139,7 +139,14 @@ if (!app.isPackaged) {
 // One oneroof at a time: opening it again brings the running one forward
 const gotLock = installerEvent ? false : app.requestSingleInstanceLock()
 if (!gotLock) {
-  if (!installerEvent) app.quit()
+  if (!installerEvent) {
+    // Say so in the terminal, instead of quietly handing over and exiting
+    console.log(
+      '\noneroof is already running (look for its tray icon). Bringing it to the front.\n' +
+        'To start this copy instead, quit that one from its tray icon first.\n'
+    )
+    app.quit()
+  }
 } else app.on('second-instance', () => showMainWindow())
 
 // A "Start fresh" or "Bring back my setup" asked for at the last quit. Only the

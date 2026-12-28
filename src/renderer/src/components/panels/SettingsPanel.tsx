@@ -28,7 +28,11 @@ function toAccelerator(e: KeyboardEvent): string | null {
 // Start fresh: see oneroof as a new user does. Everything goes into a backup
 // (nothing is deleted) and can be brought back from here.
 function FreshStartRow(): React.JSX.Element {
-  const [info, setInfo] = useState<{ canRestore: boolean; since?: number | null } | null>(null)
+  const [info, setInfo] = useState<{
+    canRestore: boolean
+    since?: number | null
+    packaged?: boolean
+  } | null>(null)
   useEffect(() => {
     window.oneroof.app
       .resetInfo()
@@ -36,10 +40,15 @@ function FreshStartRow(): React.JSX.Element {
       .catch(() => setInfo({ canRestore: false }))
   }, [])
 
+  // The development copy can't restart itself: it closes, and npm run dev starts it again
+  const then = info?.packaged === false ? ' oneroof closes now: run npm run dev again.' : ''
+
   async function fresh(): Promise<void> {
     const yes = await confirmDialog({
       title: 'Start oneroof fresh?',
-      body: 'oneroof restarts as if it was just installed: signed out, no projects, first-run setup. Nothing is deleted. Your projects, sign-ins and settings go into a backup, and you can bring them back here.',
+      body:
+        'oneroof restarts as if it was just installed: signed out, no projects, first-run setup. Nothing is deleted. Your projects, sign-ins and settings go into a backup, and you can bring them back here.' +
+        then,
       confirmLabel: 'Start fresh'
     })
     if (yes) await window.oneroof.app.reset()
@@ -47,7 +56,9 @@ function FreshStartRow(): React.JSX.Element {
   async function restore(): Promise<void> {
     const yes = await confirmDialog({
       title: 'Bring back your setup?',
-      body: 'oneroof restarts with the projects, sign-ins and settings you had before starting fresh. Anything made since is kept in a backup.',
+      body:
+        'oneroof restarts with the projects, sign-ins and settings you had before starting fresh. Anything made since is kept in a backup.' +
+        then,
       confirmLabel: 'Bring it back'
     })
     if (yes) await window.oneroof.app.restore()

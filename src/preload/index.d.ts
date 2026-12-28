@@ -205,7 +205,7 @@ declare global {
       app: {
         setTheme: (theme: 'dark' | 'light') => void
         // "Start fresh" moves everything into a backup and restarts; restore brings it back
-        resetInfo: () => Promise<{ canRestore: boolean; since?: number | null }>
+        resetInfo: () => Promise<{ canRestore: boolean; since?: number | null; packaged?: boolean }>
         reset: () => Promise<void>
         restore: () => Promise<void>
       }

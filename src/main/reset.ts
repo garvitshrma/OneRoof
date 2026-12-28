@@ -106,17 +106,25 @@ export function runPendingReset(): void {
 
 function restartFor(action: Pending['action']): void {
   writeFileSync(join(app.getPath('userData'), MARKER), JSON.stringify({ action }))
-  app.relaunch()
+  // The installed app restarts by itself. The development copy just quits:
+  // restarting it would start it outside the terminal, where stopping
+  // npm run dev can't reach it (and it would hold on to the one-at-a-time lock)
+  if (app.isPackaged) app.relaunch()
+  else console.log('\noneroof will start fresh (or restore) the next time you run npm run dev.\n')
   app.quit()
 }
 
 export function registerResetIpc(): void {
   ipcMain.handle('app:reset-info', () => {
     const latest = backups(app.getPath('userData')).pop()
-    if (!latest) return { canRestore: false }
+    if (!latest) return { canRestore: false, packaged: app.isPackaged }
     const [d, t] = latest.split('T')
     const when = new Date(`${d}T${t.slice(0, 8).replace(/-/g, ':')}Z`)
-    return { canRestore: true, since: isNaN(+when) ? null : when.getTime() }
+    return {
+      canRestore: true,
+      since: isNaN(+when) ? null : when.getTime(),
+      packaged: app.isPackaged
+    }
   })
   ipcMain.handle('app:reset', () => restartFor('reset'))
   ipcMain.handle('app:restore', () => restartFor('restore'))
