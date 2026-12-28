@@ -88,4 +88,4 @@ src/
 
 ## Credits
 
-Built by [Garvit Sharma](https://github.com/garvitshrma). The watercolour cottage in the installer is by the artist Jennifer, used with her permission.
+Built by [Garvit Sharma](https://github.com/garvitshrma). The watercolour cottage in the installer is by the artist Jennifer.
