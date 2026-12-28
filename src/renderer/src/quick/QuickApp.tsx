@@ -295,6 +295,9 @@ export default function QuickApp(): React.JSX.Element {
           <button className="quick-pill" onClick={() => window.oneroof.quick.openMain()}>
             Open oneroof
           </button>
+          <button className="quick-quit" onClick={() => window.oneroof.quick.quit()}>
+            Quit
+          </button>
         </footer>
       </div>
     </div>

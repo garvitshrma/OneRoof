@@ -330,7 +330,9 @@ async function promote(projectId: string, deploymentId: string): Promise<void> {
 
 // Put the version before the live one back online. (On the free plan Vercel
 // only goes back one step.)
-async function rollback(projectId: string): Promise<{ createdAt: number; commitMessage?: string }> {
+export async function rollback(
+  projectId: string
+): Promise<{ createdAt: number; commitMessage?: string }> {
   const [current, ready] = await Promise.all([servingId(projectId), readyProduction(projectId)])
   const live = ready.find((d) => d.uid === current) ?? ready[0]
   const prev = live ? ready.find((d) => d.created < live.created) : undefined
@@ -436,7 +438,7 @@ export type LatestDeployment = {
   logs: string[]
 }
 
-async function latestDeployment(projectId: string): Promise<LatestDeployment | null> {
+export async function latestDeployment(projectId: string): Promise<LatestDeployment | null> {
   const { deployments } = await vercelApi<{ deployments: ListedDeployment[] }>('/v6/deployments', {
     query: { projectId, limit: '1', target: 'production' }
   })

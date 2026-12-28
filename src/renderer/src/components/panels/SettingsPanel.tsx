@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { setOpen } from '../../stores/ai'
 import { setThemeChoice, themeChoice, type ThemeChoice } from '../../theme'
 import Panel, { Soon } from './Panel'
+import AiEditorsSettings from './AiEditorsSettings'
 
 // Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -151,6 +152,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }): Rea
   return (
     <Panel title="Settings" onClose={onClose}>
       <QuickSettings />
+      <AiEditorsSettings />
       <div className="settings-row">
         <div>
           <strong>AI</strong>

@@ -108,6 +108,7 @@ export type Pending =
   | { kind: 'setup' }
   | { kind: 'ask'; text: string }
   | { kind: 'focus'; blockId?: string }
+  | { kind: 'adopt'; folderPath: string; scan: ProjectScan; goOnline: boolean }
 
 type CanvasList = Awaited<ReturnType<typeof window.oneroof.canvas.list>>
 type QuickProject = NonNullable<
@@ -322,6 +323,20 @@ export default function App(): React.JSX.Element {
     () =>
       window.oneroof.quick.onCommand((c) => {
         if (!active) return
+        if (c.type === 'add-folder') {
+          // An AI editor asked (and you allowed) to put a folder online: look
+          // inside it like setup does, then lay it out on a canvas of its own
+          void (async () => {
+            const scan: ProjectScan = await window.oneroof.project.scan(c.folderPath)
+            if (scan.remote) {
+              scan.existing = await window.oneroof.project
+                .findExisting(`${scan.remote.owner}/${scan.remote.repo}`)
+                .catch(() => undefined)
+            }
+            runHere({ kind: 'adopt', folderPath: c.folderPath, scan, goOnline: c.goOnline })
+          })().catch(() => {})
+          return
+        }
         if (c.type === 'open-ai') {
           setOpen(true) // the AI chat, where its key and model are set
           return
@@ -803,6 +818,10 @@ function Canvas({
     [publishQuick]
   )
   // Work from the shell or the quick tab, done the same way either way
+  // onBuild is defined further down; jobs reach it through this ref
+  const onBuildRef = useRef<(folderPath: string, scan: ProjectScan, goOnline: boolean) => void>(
+    () => {}
+  )
   const runJob = useCallback(
     (job: Pending) => {
       if (job.kind === 'setup') setSetup('folder')
@@ -810,6 +829,9 @@ function Canvas({
         if (findChain(job.codeId)) putProject(job.codeId, true, job.message)
       } else if (job.kind === 'ask') {
         void send(job.text, nodesRef.current, edgesRef.current)
+      } else if (job.kind === 'adopt') {
+        // same as finishing setup: a canvas of its own if this one is taken
+        onBuildRef.current(job.folderPath, job.scan, job.goOnline)
       } else if (job.kind === 'focus') {
         if (job.blockId) focusBlock(job.blockId, { zoom: 1, duration: 450 })
       } else {
@@ -868,6 +890,9 @@ function Canvas({
     },
     [closeSetup, say, putProject, startElsewhere]
   )
+  useEffect(() => {
+    onBuildRef.current = onBuild
+  }, [onBuild])
 
   // Work handed over by the shell when this canvas opened
   useEffect(() => {

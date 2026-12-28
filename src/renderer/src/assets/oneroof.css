@@ -1959,6 +1959,19 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
   box-shadow: none;
 }
 .quick-pill:hover { background: var(--card-hi); }
+.quick-bottom { gap: 8px; align-items: center; }
+.quick-quit {
+  background: none;
+  border: 0;
+  color: var(--ink-3, #8a8a8e);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.quick-quit:hover { color: var(--ink); background: var(--card-hi); }
+.quick-quit:focus-visible { outline: 2px solid var(--hair-strong); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   .catch-fog { animation: none; }
@@ -2360,3 +2373,26 @@ html[data-theme='light'] .project-card.is-current { border-color: #a9c0f5; }
 .quick-ask--setup:hover { border-color: #4a4a52; background: var(--card); }
 .quick-ask--setup span:first-of-type { flex: 1; }
 .quick-ask-hint { flex: none; padding-right: 8px; font-size: 11.5px; color: var(--ink-faint); }
+
+/* ─── Settings: AI editors ─── */
+.ai-editors { display: grid; gap: 10px; }
+.ai-editors-setup { display: grid; gap: 9px; padding: 12px; border-radius: 14px; background: var(--well); border: 1px solid var(--hair); }
+.ai-editors-setup .segmented { display: flex; }
+.ai-editors-setup .segmented button { flex: 1; padding: 6px 6px; font-size: 12px; }
+.ai-editors-how { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--ink-soft); }
+.ai-editors-code {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  font: 11px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color: var(--ink);
+  white-space: pre;
+  user-select: text;
+}
+.ai-editors-actions { display: flex; align-items: center; gap: 12px; }
+.ai-editors-actions .btn { width: auto; padding: 6px 14px; }
+.ai-editors-note { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--ink-faint); line-height: 1.45; }

@@ -88,11 +88,18 @@ type ExistingOnline = {
   render?: { id: string; name: string; url: string | null } | null
 }
 
+type McpState = {
+  enabled: boolean
+  port: number
+  packaged: boolean
+  configs: { claudeDesktop: string; cursor: string; claudeCode: string }
+}
 type QuickToMain =
   | { type: 'ask'; text: string; canvasId?: string }
   | { type: 'ai-decide'; itemId: string; approve: boolean }
   | { type: 'focus'; canvasId?: string; blockId?: string }
   | { type: 'open-ai' }
+  | { type: 'add-folder'; folderPath: string; goOnline: boolean }
 type QuickSettings = { shortcut: string; label: string; pill: boolean; sound: boolean }
 type QuickState = {
   ai?: {
@@ -190,10 +197,16 @@ declare global {
       app: {
         setTheme: (theme: 'dark' | 'light') => void
       }
+      mcp: {
+        get: () => Promise<McpState>
+        setEnabled: (on: boolean) => Promise<McpState>
+        regenerate: () => Promise<McpState>
+      }
       quick: {
         open: () => void
         hide: () => void
         openMain: () => void
+        quit: () => void
         resize: (height: number) => void
         publish: (state: QuickState) => void
         getState: () => Promise<QuickState | null>

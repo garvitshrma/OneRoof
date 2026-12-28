@@ -46,10 +46,16 @@ const api = {
   app: {
     setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme)
   },
+  mcp: {
+    get: () => ipcRenderer.invoke('mcp:get'),
+    setEnabled: (on: boolean) => ipcRenderer.invoke('mcp:set-enabled', on),
+    regenerate: () => ipcRenderer.invoke('mcp:regenerate')
+  },
   quick: {
     open: () => ipcRenderer.send('quick:open'),
     hide: () => ipcRenderer.send('quick:hide'),
     openMain: () => ipcRenderer.send('quick:open-main'),
+    quit: () => ipcRenderer.send('quick:quit'),
     resize: (height: number) => ipcRenderer.send('quick:resize', height),
     publish: (state: unknown) => ipcRenderer.send('quick:publish', state),
     getState: () => ipcRenderer.invoke('quick:get-state'),

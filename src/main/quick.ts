@@ -314,9 +314,30 @@ export function showMainWindow(): void {
   showMain()
 }
 
+// For the MCP endpoint: the projects the main window last published, and a
+// way to hand it work (the same messages the quick tab sends)
+export function getQuickState(): unknown {
+  return lastState
+}
+export function sendToMainWindow(
+  channel: 'quick:put' | 'quick:command',
+  payload: unknown
+): boolean {
+  if (!main || main.isDestroyed()) return false
+  main.webContents.send(channel, payload)
+  return true
+}
+export function mainWindowRef(): BrowserWindow | null {
+  return main && !main.isDestroyed() ? main : null
+}
+
 export function registerQuickIpc(): void {
   ipcMain.on('quick:open', () => showQuick('hover'))
   ipcMain.on('quick:hide', () => hideQuick())
+  ipcMain.on('quick:quit', () => {
+    quitting = true
+    app.quit()
+  })
   ipcMain.on('quick:open-main', () => {
     hideQuick()
     showMain()

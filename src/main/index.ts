@@ -1,7 +1,7 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { join, basename, dirname } from 'path'
 import { spawn } from 'child_process'
-import { existsSync } from 'fs'
+import { existsSync, cpSync, readdirSync } from 'fs'
 import { registerGithubIpc } from './github'
 import { registerPushIpc } from './git-push'
 import { registerFolderIpc, rememberPickedFolder } from './folders'
@@ -13,6 +13,7 @@ import { registerRenderIpc } from './render'
 import { registerWiringIpc } from './wiring'
 import { registerScanIpc } from './scan'
 import { registerQuickIpc, setupQuick, showMainWindow } from './quick'
+import { registerMcpIpc, setupMcp } from './mcp'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
 import icon from '../../resources/window.png?asset'
@@ -91,6 +92,49 @@ function handleInstallerEvent(): boolean {
 }
 const installerEvent = handleInstallerEvent()
 
+// The development copy (npm run dev) keeps its own settings folder, so it can run
+// next to the installed oneroof instead of being sent to it by the one-at-a-time
+// lock. The first time, it starts from a copy of the installed app's projects,
+// keys and sign-ins (Chromium's own cache folders are skipped).
+if (!app.isPackaged) {
+  const real = app.getPath('userData')
+  const dev = real + '-dev'
+  if (!existsSync(dev) && existsSync(real)) {
+    const skip = new Set([
+      'Cache',
+      'Code Cache',
+      'GPUCache',
+      'DawnCache',
+      'DawnGraphiteCache',
+      'DawnWebGPUCache',
+      'GrShaderCache',
+      'ShaderCache',
+      'Crashpad',
+      'blob_storage',
+      'Network',
+      'Session Storage',
+      'Shared Dictionary',
+      'SharedStorage',
+      'Local Storage',
+      'IndexedDB',
+      'Service Worker',
+      'lockfile',
+      'SingletonLock',
+      'SingletonCookie',
+      'SingletonSocket'
+    ])
+    try {
+      for (const name of readdirSync(real)) {
+        if (skip.has(name)) continue
+        cpSync(join(real, name), join(dev, name), { recursive: true })
+      }
+    } catch (err) {
+      console.warn('[dev] could not copy settings from the installed app:', err)
+    }
+  }
+  app.setPath('userData', dev)
+}
+
 // One oneroof at a time: opening it again brings the running one forward
 const gotLock = installerEvent ? false : app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -123,6 +167,7 @@ app.whenReady().then(() => {
   registerWiringIpc()
   registerScanIpc()
   registerQuickIpc()
+  registerMcpIpc()
 
   // The window's own colours (title bar buttons, background) follow the theme
   ipcMain.on('app:theme', (e, theme: unknown) => {
@@ -157,6 +202,7 @@ app.whenReady().then(() => {
   })
 
   setupQuick(createWindow())
+  setupMcp() // AI editors (off until switched on in Settings)
 
   app.on('activate', function () {
     // On macOS, clicking the dock icon brings the window back
