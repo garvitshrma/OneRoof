@@ -5,16 +5,17 @@ import { existsSync, cpSync, readdirSync } from 'fs'
 import { registerGithubIpc } from './github'
 import { registerPushIpc } from './git-push'
 import { registerFolderIpc, rememberPickedFolder } from './folders'
-import { registerCanvasIpc } from './canvas-store'
+import { hasProjects, registerCanvasIpc } from './canvas-store'
 import { registerVercelIpc } from './vercel'
 import { registerSecretsIpc } from './secrets'
 import { registerAiIpc } from './ai'
 import { registerRenderIpc } from './render'
 import { registerWiringIpc } from './wiring'
 import { registerScanIpc } from './scan'
-import { registerQuickIpc, setupQuick, showMainWindow } from './quick'
+import { openQuickPanel, registerQuickIpc, setupQuick, showMainWindow } from './quick'
 import { registerMcpIpc, setupMcp } from './mcp'
 import { registerResetIpc, runPendingReset } from './reset'
+import { registerPreviewIpc } from './preview'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
 import icon from '../../resources/window.png?asset'
@@ -42,8 +43,12 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  // First run: the main window, for setup. After that oneroof starts quietly,
+  // as the pill at the top of the screen with the quick tab open, and the main
+  // window waits until you ask for it ("Open oneroof")
   mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+    if (hasProjects()) openQuickPanel()
+    else mainWindow.show()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -147,7 +152,7 @@ if (!gotLock) {
     )
     app.quit()
   }
-} else app.on('second-instance', () => showMainWindow())
+} else app.on('second-instance', () => (hasProjects() ? openQuickPanel() : showMainWindow()))
 
 // A "Start fresh" or "Bring back my setup" asked for at the last quit. Only the
 // copy that holds the lock moves files, and before anything has opened them.
@@ -181,6 +186,7 @@ app.whenReady().then(() => {
   registerQuickIpc()
   registerMcpIpc()
   registerResetIpc()
+  registerPreviewIpc()
 
   // The window's own colours (title bar buttons, background) follow the theme
   ipcMain.on('app:theme', (e, theme: unknown) => {

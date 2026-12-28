@@ -736,7 +736,17 @@ function Canvas({
             : online
               ? 'Save and update'
               : 'Put it online',
-        onPut: (codeId) => (findChain(codeId) ? putProject(codeId) : undefined)
+        onPut: (codeId) => (findChain(codeId) ? putProject(codeId) : undefined),
+        onPreview: (() => {
+          const folder = (nodes.find((n) => n.id === a.codeId)?.data as { folderPath?: string })
+            ?.folderPath
+          return folder
+            ? () =>
+                void window.oneroof.preview
+                  .open(folder)
+                  .catch((err) => say(cmd.cleanError(err), true))
+            : undefined
+        })()
       }
       return {
         id: a.id,
@@ -753,7 +763,7 @@ function Canvas({
         focusable: false
       }
     })
-  }, [nodes, edges, busyProject, putProject])
+  }, [nodes, edges, busyProject, putProject, say])
   // The quick tab shows the same projects. Publish them whenever they change,
   // and run its requests through the same checklist.
   const areasRef = useRef(areaNodes)

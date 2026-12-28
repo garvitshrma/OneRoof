@@ -49,6 +49,22 @@ const api = {
     reset: () => ipcRenderer.invoke('app:reset'),
     restore: () => ipcRenderer.invoke('app:restore')
   },
+  // Live preview of a project, in a window docked at the top of the screen
+  preview: {
+    open: (folderPath: string) => ipcRenderer.invoke('preview:open', folderPath),
+    get: () => ipcRenderer.invoke('preview:get'),
+    action: (a: { type: string }) => ipcRenderer.send('preview:action', a),
+    // Where the page goes inside the quick tab (null hides it)
+    setRect: (r: { x: number; y: number; width: number; height: number } | null) =>
+      ipcRenderer.send('preview:rect', r),
+    setZoom: (factor: number) => ipcRenderer.send('preview:zoom', factor),
+    setPhone: (on: boolean) => ipcRenderer.send('preview:phone', on),
+    onState: (callback: (state: unknown) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: unknown): void => callback(state)
+      ipcRenderer.on('preview:state', listener)
+      return () => ipcRenderer.removeListener('preview:state', listener)
+    }
+  },
   mcp: {
     get: () => ipcRenderer.invoke('mcp:get'),
     setEnabled: (on: boolean) => ipcRenderer.invoke('mcp:set-enabled', on),
@@ -65,7 +81,20 @@ const api = {
     hide: () => ipcRenderer.send('quick:hide'),
     openMain: () => ipcRenderer.send('quick:open-main'),
     quit: () => ipcRenderer.send('quick:quit'),
-    resize: (height: number) => ipcRenderer.send('quick:resize', height),
+    resize: (height: number, width?: number) => ipcRenderer.send('quick:resize', height, width),
+    keepOpen: (on: boolean) => ipcRenderer.send('quick:keep-open', on),
+    onKeepOpen: (callback: (on: boolean) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, on: boolean): void => callback(on)
+      ipcRenderer.on('quick:keep-open', listener)
+      return () => ipcRenderer.removeListener('quick:keep-open', listener)
+    },
+    // Another part of oneroof asked to show a project's preview here
+    onPreview: (callback: (req: { folder: string }) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, req: { folder: string }): void =>
+        callback(req)
+      ipcRenderer.on('quick:preview', listener)
+      return () => ipcRenderer.removeListener('quick:preview', listener)
+    },
     publish: (state: unknown) => ipcRenderer.send('quick:publish', state),
     getState: () => ipcRenderer.invoke('quick:get-state'),
     put: (req: { codeId: string; message?: string; canvasId?: string }) =>

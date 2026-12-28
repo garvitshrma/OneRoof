@@ -12,6 +12,7 @@ import { isPickedFolder, rememberPickedFolder } from './folders'
 import { scanProject } from './scan'
 import { addToClaudeCode, claudeCodeStatus } from './claude-code'
 import { addToEditor, editorStatus, type DesktopEditor } from './editor-config'
+import { openPreview, previewState, waitForPreview, type PreviewState } from './preview'
 
 // oneroof as an MCP server: Claude, Cursor and Claude Code can list projects,
 // check them and put them online. AI editors start a small bridge program
@@ -230,6 +231,34 @@ function explainFailure(step: string | undefined, error: string | undefined): st
   return `Step "${step ?? 'unknown'}" failed: ${what}. ${next ?? 'The user can open oneroof to see the details.'} Nothing after this step ran.`
 }
 
+function describePreview(s: PreviewState | null, title: string, full = false): string {
+  if (!s) return 'No preview is open.'
+  const lines: string[] = []
+  switch (s.status) {
+    case 'running':
+      lines.push(`${title} is live in the preview at ${s.url}. It updates as files change.`)
+      break
+    case 'needs-node':
+      lines.push(
+        `${title} needs Node.js, which isn't on this computer. The preview window has a button for the user to install it for oneroof. Ask them to press it, then call open_preview again.`
+      )
+      break
+    case 'error':
+    case 'stopped':
+      lines.push(
+        `The preview of ${title} ${s.status === 'error' ? "didn't start" : 'stopped'}: ${s.error ?? 'see the output'}.`
+      )
+      break
+    default:
+      lines.push(
+        `The preview of ${title} is still getting ready: ${s.note ?? s.status}. Call get_preview in a moment.`
+      )
+  }
+  if (s.errors.length) lines.push('Recent errors:\n' + s.errors.slice(full ? -10 : -3).join('\n'))
+  if (full && s.log.length) lines.push('Last output:\n' + s.log.slice(-15).join('\n'))
+  return lines.join('\n\n')
+}
+
 async function runChecklist(p: Project, message?: string): Promise<string> {
   const busy = (await projects()).find((x) => x.status === 'busy')
   if (busy) throw new ToolError(`oneroof is busy with ${busy.title}. Try again when it's done.`)
@@ -389,6 +418,31 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: 'open_preview',
+    description:
+      "Run the project on the user's computer and show it live in oneroof's quick tab, which opens at the top of their screen, so they can watch while you edit. It updates as files change. Waits up to about 45 seconds, then says the address, or what went wrong. Changes nothing online. Use get_preview afterwards to read errors.",
+    inputSchema: { type: 'object', properties: { project: projectArg }, required: ['project'] },
+    run: async (a) => {
+      const p = await findProject(a.project)
+      if (!p.folderPath) throw new ToolError(`${p.title} has no folder in oneroof yet.`)
+      await openPreview(p.folderPath)
+      const s = await waitForPreview(p.folderPath, 45_000)
+      return describePreview(s, p.title)
+    }
+  },
+  {
+    name: 'get_preview',
+    description:
+      'Check the live preview: whether the project is running, its address, recent errors from the terminal and from the page (like a failed build or a JavaScript error), and the last lines of output. Use it after editing to see whether the change worked.',
+    inputSchema: { type: 'object', properties: { project: projectArg } },
+    run: async (a) => {
+      const p = a.project ? await findProject(a.project) : null
+      const s = previewState(p?.folderPath)
+      if (!s) return 'No preview is open. Use open_preview first.'
+      return describePreview(s, p?.title ?? s.name, true)
+    }
+  },
+  {
     name: 'rollback',
     description:
       "Put the previous working version of a project's website (Vercel) or backend (Render) back online. The next put_online makes the newest live again. The user approves this in oneroof.",
@@ -495,7 +549,7 @@ async function handle(
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'oneroof', version: app.getVersion() },
         instructions:
-          "oneroof puts projects online: code on GitHub, websites on Vercel, backends on Render, using the user's own accounts. Use list_projects first. put_online saves and deploys (or updates) a project; add_project puts a new folder online. Changes need the user's approval in oneroof."
+          "oneroof puts projects online: code on GitHub, websites on Vercel, backends on Render, using the user's own accounts. Use list_projects first. put_online saves and deploys (or updates) a project; add_project puts a new folder online. While you build or edit a website, call open_preview so the user can watch it live in oneroof, and get_preview to check for errors after each change. Changes online need the user's approval in oneroof."
       })
     }
     case 'ping':

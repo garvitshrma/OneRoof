@@ -102,6 +102,26 @@ type ClaudeCodeStatus = {
   restart?: boolean
   error?: string
 }
+type PreviewView = {
+  folder: string
+  name: string
+  status:
+    | 'idle'
+    | 'needs-node'
+    | 'installing-node'
+    | 'installing'
+    | 'starting'
+    | 'running'
+    | 'error'
+    | 'stopped'
+  mode: 'dev' | 'start' | 'static' | null
+  url: string | null
+  note: string | null
+  error: string | null
+  errors: string[]
+  log: string[]
+  node: { source: 'system' | 'oneroof'; version?: string } | null
+}
 type QuickToMain =
   | { type: 'ask'; text: string; canvasId?: string }
   | { type: 'ai-decide'; itemId: string; approve: boolean }
@@ -209,6 +229,15 @@ declare global {
         reset: () => Promise<void>
         restore: () => Promise<void>
       }
+      preview: {
+        open: (folderPath: string) => Promise<unknown>
+        get: () => Promise<PreviewView | null>
+        action: (a: { type: string }) => void
+        setRect: (r: { x: number; y: number; width: number; height: number } | null) => void
+        setZoom: (factor: number) => void
+        setPhone: (on: boolean) => void
+        onState: (callback: (state: PreviewView | null) => void) => () => void
+      }
       mcp: {
         get: () => Promise<McpState>
         setEnabled: (on: boolean) => Promise<McpState>
@@ -223,7 +252,10 @@ declare global {
         hide: () => void
         openMain: () => void
         quit: () => void
-        resize: (height: number) => void
+        resize: (height: number, width?: number) => void
+        keepOpen: (on: boolean) => void
+        onKeepOpen: (callback: (on: boolean) => void) => () => void
+        onPreview: (callback: (req: { folder: string }) => void) => () => void
         publish: (state: QuickState) => void
         getState: () => Promise<QuickState | null>
         put: (req: { codeId: string; message?: string; canvasId?: string }) => void

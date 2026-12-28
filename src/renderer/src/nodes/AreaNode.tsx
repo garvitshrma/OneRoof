@@ -8,6 +8,8 @@ export type AreaData = {
   status: 'online' | 'offline' | 'github' | 'busy'
   label: string
   onPut: (codeId: string) => void
+  // Run it on this computer and watch it live (only when there's a folder)
+  onPreview?: () => void
 }
 type AreaNodeType = Node<AreaData, 'area'>
 
@@ -29,6 +31,15 @@ export default function AreaNode({ data }: NodeProps<AreaNodeType>): React.JSX.E
         </span>
         <span className="area-title">{data.title}</span>
         <span className="area-status">{STATUS[data.status]}</span>
+        {data.onPreview && (
+          <button
+            className="nodrag btn btn--secondary area-btn"
+            onClick={data.onPreview}
+            title="Run it on this computer and watch it live"
+          >
+            Preview
+          </button>
+        )}
         <button
           className="nodrag btn btn--primary area-btn"
           disabled={data.status === 'busy'}

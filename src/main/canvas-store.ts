@@ -259,3 +259,14 @@ export function registerCanvasIpc(): void {
       save(id, canvas, meta)
   )
 }
+
+// Has oneroof been set up yet (any canvas with a project on it)? A first run
+// opens the main window for setup; after that oneroof starts in the quick tab.
+export function hasProjects(): boolean {
+  try {
+    const index = JSON.parse(readFileSync(indexFile(), 'utf8')) as { items?: Item[] }
+    return (index.items ?? []).some((i) => (i.summary?.length ?? 0) > 0)
+  } catch {
+    return false
+  }
+}

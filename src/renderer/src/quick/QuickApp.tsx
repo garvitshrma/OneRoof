@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import Logo from '../components/Logo'
 import { BlockIcon } from '../nodes/icons'
+import PreviewPane from './PreviewApp'
+import { previewSize } from './previewSize'
 
 type QState = NonNullable<Awaited<ReturnType<typeof window.oneroof.quick.getState>>>
 type Project = QState['projects'][number]
@@ -47,6 +50,58 @@ export default function QuickApp(): React.JSX.Element {
   const [shortcut, setShortcut] = useState('')
   const [name, setName] = useState<string | null>(null)
   const [hello, setHello] = useState(greeting)
+  // The quick tab can grow into a project's live preview
+  const [mode, setMode] = useState<'list' | 'preview'>('list')
+  const [shownCount, setShownCount] = useState(0)
+  const animating = useRef(false) // while the panel morphs, its window keeps the bigger size
+  // After shrinking back to the list, the window stays wide until the panel
+  // hides (resizing a see-through window while it's shown makes it flicker)
+  const wideUntilHidden = useRef(0)
+  const fitRef = useRef<() => void>(() => {})
+
+  const [desktop, setDesktop] = useState(true) // the preview opens in the computer view
+
+  // Morph the panel between the project list, the laptop-shaped preview and
+  // the phone-shaped one: its size animates from one to the other (the window
+  // is made big enough first), then the window is fitted to the result
+  function morph(nextMode: 'list' | 'preview', nextDesktop = desktop): void {
+    const el = document.querySelector<HTMLDivElement>('.quick')
+    const apply = (): void => {
+      setMode(nextMode)
+      setDesktop(nextDesktop)
+    }
+    if (!el) return apply()
+    const from = { w: el.offsetWidth, h: el.offsetHeight }
+    animating.current = true
+    if (nextMode === 'preview') {
+      const t = previewSize(nextDesktop)
+      window.oneroof.quick.resize(Math.max(t.height, from.h) + 28, Math.max(t.width, from.w) + 20)
+    }
+    flushSync(apply)
+    const to = { w: el.offsetWidth, h: el.offsetHeight }
+    const done = (): void => {
+      animating.current = false
+      if (nextMode === 'list')
+        wideUntilHidden.current = Math.max(wideUntilHidden.current, from.w + 20)
+      fitRef.current()
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return done()
+    const anim = el.animate(
+      [
+        { width: `${from.w}px`, height: `${from.h}px` },
+        { width: `${to.w}px`, height: `${to.h}px` }
+      ],
+      { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.25, 1)' }
+    )
+    anim.onfinish = done
+    anim.oncancel = done
+  }
+  const switchMode = (next: 'list' | 'preview'): void => morph(next, true)
+  // Events registered once reach the latest switchMode through this
+  const switchRef = useRef(switchMode)
+  useEffect(() => {
+    switchRef.current = switchMode
+  })
   const [ask, setAsk] = useState('')
   const [hasAiKey, setHasAiKey] = useState(true)
   const [live, setLive] = useState<Record<string, Live>>({})
@@ -99,7 +154,9 @@ export default function QuickApp(): React.JSX.Element {
       setState(s)
       projectsRef.current = s.projects
     })
+    const offPreview = window.oneroof.quick.onPreview(() => switchRef.current('preview'))
     const offShown = window.oneroof.quick.onShown(({ via }) => {
+      setShownCount((n) => n + 1)
       visible.current = true
       setHello(greeting())
       const el = card.current
@@ -124,6 +181,11 @@ export default function QuickApp(): React.JSX.Element {
       if (via !== 'hover') setTimeout(() => askBox.current?.focus(), 20)
     })
     const offHidden = window.oneroof.quick.onHidden(() => {
+      // Hidden now: the window can take the panel's size without anyone seeing
+      if (wideUntilHidden.current) {
+        wideUntilHidden.current = 0
+        setTimeout(() => fitRef.current(), 150)
+      }
       visible.current = false
       if (card.current) card.current.style.opacity = '0'
     })
@@ -139,6 +201,7 @@ export default function QuickApp(): React.JSX.Element {
       offState()
       offShown()
       offHidden()
+      offPreview()
       clearInterval(poll)
       window.removeEventListener('keydown', onKey)
     }
@@ -152,7 +215,17 @@ export default function QuickApp(): React.JSX.Element {
   useLayoutEffect(() => {
     const el = card.current
     if (!el) return
-    const fit = (): void => window.oneroof.quick.resize(el.offsetHeight + 28)
+    const fit = (): void => {
+      if (animating.current) return
+      const width = Math.max(el.offsetWidth + 20, wideUntilHidden.current)
+      // Never shrink the height while it's wide either: the next hide tidies up
+      const height = el.offsetHeight + 28
+      window.oneroof.quick.resize(
+        wideUntilHidden.current ? Math.max(height, window.innerHeight) : height,
+        width
+      )
+    }
+    fitRef.current = fit
     fit()
     const ro = new ResizeObserver(fit)
     ro.observe(el)
@@ -173,120 +246,138 @@ export default function QuickApp(): React.JSX.Element {
 
   return (
     <div className="quick-wrap">
-      <div className="quick" ref={card}>
-        <header className="quick-top">
-          <button
-            className="quick-icon"
-            onClick={() => window.oneroof.quick.openMain()}
-            title="Open oneroof"
-            aria-label="Open oneroof"
-          >
-            <Logo size={22} />
-          </button>
-          {shortcut && <kbd className="quick-kbd">{shortcut}</kbd>}
-        </header>
+      <div
+        className={`quick${mode === 'preview' ? ' quick--preview' : ''}`}
+        ref={card}
+        style={mode === 'preview' ? previewSize(desktop) : undefined}
+      >
+        {mode === 'preview' ? (
+          <PreviewPane
+            shown={shownCount}
+            desktop={desktop}
+            onDevice={() => morph('preview', !desktop)}
+            onBack={() => {
+              window.oneroof.quick.keepOpen(false)
+              switchMode('list')
+            }}
+          />
+        ) : (
+          <>
+            <header className="quick-top">
+              <button
+                className="quick-icon"
+                onClick={() => window.oneroof.quick.openMain()}
+                title="Open oneroof"
+                aria-label="Open oneroof"
+              >
+                <Logo size={22} />
+              </button>
+              {shortcut && <kbd className="quick-kbd">{shortcut}</kbd>}
+            </header>
 
-        <div className="quick-hello">
-          <h1>
-            {hello}
-            {name ? `, ${name}` : ''}.
-          </h1>
-          <p>
-            {projects.length === 0
-              ? 'Nothing here yet'
-              : `${projects.length} project${projects.length === 1 ? '' : 's'} · ${onlineCount} online`}
-          </p>
-        </div>
+            <div className="quick-hello">
+              <h1>
+                {hello}
+                {name ? `, ${name}` : ''}.
+              </h1>
+              <p>
+                {projects.length === 0
+                  ? 'Nothing here yet'
+                  : `${projects.length} project${projects.length === 1 ? '' : 's'} · ${onlineCount} online`}
+              </p>
+            </div>
 
-        {projects.length > 0 && !hasAiKey && (
-          <button
-            className="quick-ask quick-ask--setup"
-            onClick={() => window.oneroof.quick.toMain({ type: 'open-ai' })}
-          >
-            <svg
-              className="quick-ask-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-            >
-              <path
-                d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
-                fill="currentColor"
-              />
-            </svg>
-            <span>Add an AI key to ask questions</span>
-            <span className="quick-ask-hint">Free with Groq</span>
-          </button>
-        )}
-        {projects.length > 0 && hasAiKey && (
-          <div className="quick-ask">
-            <svg
-              className="quick-ask-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-            >
-              <path
-                d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
-                fill="currentColor"
-              />
-            </svg>
-            <input
-              ref={askBox}
-              placeholder={ai ? `Ask the AI about ${ai.project}…` : 'Ask the AI…'}
-              value={ask}
-              maxLength={1000}
-              onChange={(e) => setAsk(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && sendAsk()}
-            />
-            {ask.trim() && (
-              <button className="quick-send" onClick={sendAsk} aria-label="Send">
-                <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+            {projects.length > 0 && !hasAiKey && (
+              <button
+                className="quick-ask quick-ask--setup"
+                onClick={() => window.oneroof.quick.toMain({ type: 'open-ai' })}
+              >
+                <svg
+                  className="quick-ask-icon"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
                   <path
-                    d="M7 12V2m0 0L3 6m4-4 4 4"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
+                    fill="currentColor"
                   />
                 </svg>
+                <span>Add an AI key to ask questions</span>
+                <span className="quick-ask-hint">Free with Groq</span>
               </button>
             )}
-          </div>
-        )}
-        {ai && (ai.thinking || ai.reply) && <AiCard ai={ai} />}
+            {projects.length > 0 && hasAiKey && (
+              <div className="quick-ask">
+                <svg
+                  className="quick-ask-icon"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
+                    fill="currentColor"
+                  />
+                </svg>
+                <input
+                  ref={askBox}
+                  placeholder={ai ? `Ask the AI about ${ai.project}…` : 'Ask the AI…'}
+                  value={ask}
+                  maxLength={1000}
+                  onChange={(e) => setAsk(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && sendAsk()}
+                />
+                {ask.trim() && (
+                  <button className="quick-send" onClick={sendAsk} aria-label="Send">
+                    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+                      <path
+                        d="M7 12V2m0 0L3 6m4-4 4 4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            )}
+            {ai && (ai.thinking || ai.reply) && <AiCard ai={ai} />}
 
-        {projects.length === 0 ? (
-          <div className="quick-empty">
-            <p>Put a folder online once in oneroof and it shows up here.</p>
-          </div>
-        ) : (
-          <ul className="quick-list">
-            {projects.map((p) => (
-              <ProjectRow
-                key={keyOf(p)}
-                p={p}
-                live={live[keyOf(p)]}
-                disabled={anyBusy}
-                open={openRow === keyOf(p)}
-                onToggle={() => setOpenRow(openRow === keyOf(p) ? null : keyOf(p))}
-                onChecked={() => void checkLive()}
-              />
-            ))}
-          </ul>
-        )}
+            {projects.length === 0 ? (
+              <div className="quick-empty">
+                <p>Put a folder online once in oneroof and it shows up here.</p>
+              </div>
+            ) : (
+              <ul className="quick-list">
+                {projects.map((p) => (
+                  <ProjectRow
+                    key={keyOf(p)}
+                    p={p}
+                    live={live[keyOf(p)]}
+                    disabled={anyBusy}
+                    open={openRow === keyOf(p)}
+                    onToggle={() => setOpenRow(openRow === keyOf(p) ? null : keyOf(p))}
+                    onChecked={() => void checkLive()}
+                  />
+                ))}
+              </ul>
+            )}
 
-        <footer className="quick-bottom">
-          <button className="quick-pill" onClick={() => window.oneroof.quick.openMain()}>
-            Open oneroof
-          </button>
-          <button className="quick-quit" onClick={() => window.oneroof.quick.quit()}>
-            Quit
-          </button>
-        </footer>
+            <footer className="quick-bottom">
+              <button className="quick-pill" onClick={() => window.oneroof.quick.openMain()}>
+                Open oneroof
+              </button>
+              <button className="quick-quit" onClick={() => window.oneroof.quick.quit()}>
+                Quit
+              </button>
+            </footer>
+          </>
+        )}
       </div>
     </div>
   )
@@ -403,15 +494,55 @@ function ProjectRow({
             </span>
           )}
         </div>
+        {/* The live preview, one click from every project with a site to show */}
+        {p.folderPath && p.status !== 'github' && (
+          <button
+            className="quick-preview-btn"
+            onClick={() => void window.oneroof.preview.open(p.folderPath!).catch(() => {})}
+            aria-label={`Preview ${p.title}: see it live`}
+            title="Preview: see it live"
+          >
+            <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="M4.5 2.8v8.4L11 7Z" fill="currentColor" />
+            </svg>
+          </button>
+        )}
         {running ? (
           <span className="quick-spin" aria-label="Working" />
         ) : (
+          // Same size as Preview: an icon, with the action in its tooltip
           <button
-            className="btn btn--primary quick-go"
+            className="quick-act-btn"
             disabled={disabled}
             onClick={() => window.oneroof.quick.put({ codeId: p.codeId, canvasId: p.canvasId })}
+            aria-label={`${p.label}: ${p.title}`}
+            title={p.label}
           >
-            {p.label}
+            {p.status === 'github' ? (
+              // Save to GitHub: up into the safe copy
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <path
+                  d="M7 9.5V2.5M4.3 5.2 7 2.5l2.7 2.7M2.5 9.5v1.8h9V9.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              // Put it online / Save and update: up to the cloud
+              <svg width="15" height="15" viewBox="0 0 14 14" aria-hidden="true">
+                <path
+                  d="M4.2 10.6H3.8a2.3 2.3 0 0 1-.3-4.6 3.5 3.5 0 0 1 6.7-.9 2.6 2.6 0 0 1 .1 5.5h-.5M7 11.8V7.4M5.3 9 7 7.3 8.7 9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
           </button>
         )}
         <button
@@ -576,6 +707,7 @@ function RowDetails({
         <button className="quick-ghost" onClick={() => focus()}>
           Open in oneroof
         </button>
+
         {p.vercelProjectId && (
           <button
             className="quick-ghost"

@@ -15,6 +15,7 @@ import { is } from '@electron-toolkit/utils'
 // 16px tray icon; Electron picks tray@2x.png by itself on high-DPI screens
 import trayIcon from '../../resources/tray.png?asset'
 import { writeJsonAtomic } from './storage'
+import { attachPreviewHost, hidePreviewView, previewSettling } from './preview'
 
 // The quick tab: a tray icon, a global shortcut and a thin hover pill at the
 // top of the screen, all opening a small panel to save and put projects
@@ -107,6 +108,11 @@ function createQuick(): BrowserWindow {
     })
   )
   win.setAlwaysOnTop(true, 'pop-up-menu')
+  // A project's live preview shows inside this panel
+  attachPreviewHost(win, (folder) => {
+    showQuick('click')
+    win.webContents.send('quick:preview', { folder })
+  })
   // Clicking into a panel that opened on hover keeps it open like a normal one
   win.on('focus', () => {
     hover.pinned = true
@@ -114,7 +120,7 @@ function createQuick(): BrowserWindow {
   // Clicking elsewhere closes it, but not the focus wobble Windows does right
   // after a window appears
   win.on('blur', () => {
-    if (Date.now() - hover.shownAt < 300) return
+    if (keepOpen || previewSettling() || Date.now() - hover.shownAt < 300) return
     hideQuick()
   })
   win.on('hide', () => {
@@ -161,11 +167,13 @@ function showQuick(via: Via): void {
   if (!alive(catcher)) catcher = createCatcher()
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const area = display.workArea
-  const [, height] = quick.getSize()
+  // Keep the size the panel last asked for (wider while it shows a preview)
+  const [w, height] = quick.getSize()
+  const width = Math.min(Math.max(w, QUICK_WIDTH), area.width - 20)
   quick.setBounds({
-    x: Math.round(area.x + (area.width - QUICK_WIDTH) / 2),
+    x: Math.round(area.x + (area.width - width) / 2),
     y: area.y + 6,
-    width: QUICK_WIDTH,
+    width,
     height
   })
   catcher.setBounds(display.bounds)
@@ -178,7 +186,7 @@ function showQuick(via: Via): void {
     )
     .catch(() => undefined)
     .then(() => {
-      if (gen === hideGen && alive(c)) c.showInactive()
+      if (gen === hideGen && alive(c) && !keepOpen) c.showInactive()
     })
   // Opened by hover: show it without taking focus, so the app you're in keeps
   // it (Windows often snaps focus back, which used to close the panel at once).
@@ -194,6 +202,8 @@ function showQuick(via: Via): void {
 }
 
 function hideQuick(): void {
+  hidePreviewView() // the page goes first, so it never flashes on the next show
+  setKeepOpen(false)
   const gen = ++hideGen
   hover.open = false
   hover.pinned = false
@@ -240,6 +250,18 @@ const hover = {
   shownAt: 0,
   lastBlub: 0
 }
+// "Keep open" while previewing: clicks elsewhere (like in your editor) don't
+// close the panel, and the fog steps aside so those clicks reach the editor
+let keepOpen = false
+function setKeepOpen(on: boolean): void {
+  keepOpen = on
+  if (alive(catcher)) {
+    if (on) catcher.hide()
+    else if (alive(quick) && quick.isVisible()) catcher.showInactive()
+  }
+  if (alive(quick)) quick.webContents.send('quick:keep-open', on)
+}
+
 const HOVER_OPEN_MS = 200
 const HOVER_CLOSE_MS = 450
 let hoverPoll: ReturnType<typeof setInterval> | null = null
@@ -439,6 +461,18 @@ export function showMainWindow(): void {
   showMain()
 }
 
+// Starting oneroof (from the Start menu, or opening it again while it runs):
+// just the quick tab, like a menu-bar app, once its page is ready to draw
+export function openQuickPanel(): void {
+  if (!alive(quick)) quick = createQuick()
+  const q = quick
+  if (q.webContents.isLoading()) {
+    q.webContents.once('did-finish-load', () => setTimeout(() => showQuick('click'), 150))
+  } else {
+    showQuick('click')
+  }
+}
+
 // For the MCP endpoint: the projects the main window last published, and a
 // way to hand it work (the same messages the quick tab sends)
 export function getQuickState(): unknown {
@@ -467,11 +501,24 @@ export function registerQuickIpc(): void {
     hideQuick()
     showMain()
   })
-  ipcMain.on('quick:resize', (_e, height: number) => {
+  // The panel sizes its window to fit (wider when it shows a preview),
+  // centred at the top of the screen it's on
+  ipcMain.on('quick:resize', (_e, height: unknown, width?: unknown) => {
     if (!alive(quick) || typeof height !== 'number') return
-    const h = Math.max(100, Math.min(Math.round(height), 640))
-    const [x, y] = quick.getPosition()
-    quick.setBounds({ x, y, width: QUICK_WIDTH, height: h })
+    const [x0, y] = quick.getPosition()
+    const area = screen.getDisplayMatching(quick.getBounds()).workArea
+    const w =
+      typeof width === 'number'
+        ? Math.max(QUICK_WIDTH, Math.min(Math.round(width), area.width - 20))
+        : QUICK_WIDTH
+    const h = Math.max(100, Math.min(Math.round(height), area.height - 10))
+    const [cw] = quick.getSize()
+    const x = w === cw ? x0 : Math.round(area.x + (area.width - w) / 2)
+    quick.setBounds({ x, y, width: w, height: h })
+  })
+  ipcMain.on('quick:keep-open', (e, on: unknown) => {
+    if (!alive(quick) || e.sender !== quick.webContents) return
+    setKeepOpen(on === true)
   })
 
   // The main window publishes the projects; the panel shows them
