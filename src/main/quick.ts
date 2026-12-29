@@ -560,6 +560,10 @@ export function registerQuickIpc(): void {
       hideQuick()
       showMain()
       main.webContents.send('quick:command', { type: 'open-ai' })
+    } else if (msg?.type === 'feedback') {
+      hideQuick()
+      showMain()
+      main.webContents.send('quick:command', { type: 'feedback' })
     } else if (msg?.type === 'focus') {
       hideQuick()
       showMain()

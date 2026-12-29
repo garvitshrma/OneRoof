@@ -4,7 +4,7 @@ import { createHash } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { isPickedFolder } from './folders'
-import { vercelApi } from './vercel'
+import { putVercelEnv, vercelApi } from './vercel'
 import { writeJsonAtomic } from './storage'
 
 // Secrets (environment variables): commands that read .env files and keep a
@@ -232,23 +232,24 @@ export async function syncSecrets(
 
     // Vercel can't switch a variable between Config and Secret in place,
     // so a key stored the wrong way is deleted and created again.
+    const kept: VercelEnv[] = []
     for (const env of remote.filter((e) => e.key === key)) {
       if (isStoredAsSecret(env) !== wantSecret) {
         await vercelApi(`/v9/projects/${projectId}/env/${env.id}`, { method: 'DELETE' })
-      }
+      } else kept.push(env)
     }
 
-    await vercelApi(`/v10/projects/${projectId}/env`, {
-      method: 'POST',
-      query: { upsert: 'true' },
-      body: {
+    await putVercelEnv(
+      projectId,
+      {
         key,
         value,
         type: wantSecret ? 'sensitive' : 'encrypted',
         visibility: wantSecret ? 'secret' : 'config',
         target: ['production', 'preview', 'development']
-      }
-    })
+      },
+      kept
+    )
     prints[key] = sha256(value)
     count++
   }

@@ -246,9 +246,19 @@ export default function QuickApp(): React.JSX.Element {
     return window.oneroof.updates.onState(take)
   }, [])
 
+  // Shown when someone asks without an AI key: the key is asked for only now
+  const [needsKey, setNeedsKey] = useState(false)
+
   function sendAsk(): void {
     const text = ask.trim()
     if (!text || ai?.thinking) return
+    if (!hasAiKey) {
+      // Keep the question; open the AI settings in oneroof
+      setNeedsKey(true)
+      window.oneroof.quick.toMain({ type: 'open-ai' })
+      return
+    }
+    setNeedsKey(false)
     window.oneroof.quick.toMain({ type: 'ask', text, canvasId: ai?.canvasId })
     setAsk('')
   }
@@ -303,28 +313,7 @@ export default function QuickApp(): React.JSX.Element {
               </p>
             </div>
 
-            {projects.length > 0 && !hasAiKey && (
-              <button
-                className="quick-ask quick-ask--setup"
-                onClick={() => window.oneroof.quick.toMain({ type: 'open-ai' })}
-              >
-                <svg
-                  className="quick-ask-icon"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 16 16"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5ZM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4Z"
-                    fill="currentColor"
-                  />
-                </svg>
-                <span>Add an AI key to ask questions</span>
-                <span className="quick-ask-hint">Free with Groq</span>
-              </button>
-            )}
-            {projects.length > 0 && hasAiKey && (
+            {projects.length > 0 && (
               <div className="quick-ask">
                 <svg
                   className="quick-ask-icon"
@@ -362,6 +351,12 @@ export default function QuickApp(): React.JSX.Element {
                 )}
               </div>
             )}
+            {needsKey && !hasAiKey && (
+              <p className="quick-key-hint">
+                The AI chat needs a free key from Groq. Add it in the window that opened, then ask
+                again. Saving and commit notes work without one.
+              </p>
+            )}
             {ai && (ai.thinking || ai.reply) && <AiCard ai={ai} />}
 
             {projects.length === 0 ? (
@@ -387,6 +382,12 @@ export default function QuickApp(): React.JSX.Element {
             <footer className="quick-bottom">
               <button className="quick-pill" onClick={() => window.oneroof.quick.openMain()}>
                 Open oneroof
+              </button>
+              <button
+                className="quick-quit"
+                onClick={() => window.oneroof.quick.toMain({ type: 'feedback' })}
+              >
+                Feedback
               </button>
               <button className="quick-quit" onClick={() => window.oneroof.quick.quit()}>
                 Quit

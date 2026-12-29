@@ -13,6 +13,7 @@ import {
 import { AiSettings, type AiSettingsData } from '../AiDock'
 import AccountsSection from './AccountsSection'
 import AiEditorsSettings from './AiEditorsSettings'
+import { openFeedback } from '../../stores/feedback'
 import { CreditRow, FreshStartRow, QuickSettings, ThemeRow, UpdatesRow } from './rows'
 
 // Settings: a window over the app, sections on the left, their rows on the right.
@@ -144,7 +145,7 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }): Re
   // Esc closes, unless a confirm dialog on top of Settings is open
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || document.querySelector('.confirm-backdrop')) return
+      if (e.key !== 'Escape' || document.querySelector('.confirm-backdrop, .fb-overlay')) return
       if (query) setQuery('')
       else onClose()
     }
@@ -222,9 +223,12 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }): Re
 
             <div className="settings-nav-foot">
               {appVersion && <span>oneroof {appVersion}</span>}
-              <a href="https://oneroofs.vercel.app/docs" target="_blank" rel="noreferrer">
-                Help ↗
-              </a>
+              <span className="settings-nav-links">
+                <button onClick={openFeedback}>Send feedback</button>
+                <a href="https://oneroofs.vercel.app/docs" target="_blank" rel="noreferrer">
+                  Help ↗
+                </a>
+              </span>
             </div>
           </nav>
 

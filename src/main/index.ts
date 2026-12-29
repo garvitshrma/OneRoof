@@ -17,6 +17,7 @@ import { registerMcpIpc, setupMcp } from './mcp'
 import { registerResetIpc, runPendingReset } from './reset'
 import { registerPreviewIpc } from './preview'
 import { registerUpdaterIpc, setupUpdater } from './updater'
+import { registerFeedbackIpc } from './feedback'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
 import icon from '../../resources/window.png?asset'
@@ -189,6 +190,7 @@ app.whenReady().then(() => {
   registerResetIpc()
   registerPreviewIpc()
   registerUpdaterIpc()
+  registerFeedbackIpc()
   setupUpdater()
 
   // The window's own colours (title bar buttons, background) follow the theme

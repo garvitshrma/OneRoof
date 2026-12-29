@@ -140,6 +140,48 @@ type ConnectSession = {
 
 let pending: ConnectSession | null = null
 
+// --- Environment variables ---
+
+export type VercelEnvInput = {
+  key: string
+  value: string
+  type: 'sensitive' | 'encrypted'
+  visibility: 'secret' | 'config'
+  target: Array<'production' | 'preview' | 'development'>
+}
+type ListedEnv = { id: string; key: string }
+
+// Sets a variable on a project. An existing one is updated in place; a new one
+// is created. (Vercel's "upsert" refuses to replace a variable that an
+// integration didn't create, so oneroof doesn't rely on it.)
+export async function putVercelEnv(
+  projectId: string,
+  env: VercelEnvInput,
+  known?: ListedEnv[]
+): Promise<void> {
+  const id = encodeURIComponent(projectId)
+  const list = async (): Promise<ListedEnv[]> =>
+    (await vercelApi<{ envs?: ListedEnv[] }>(`/v10/projects/${id}/env`)).envs ?? []
+  const update = async (existing: ListedEnv[]): Promise<void> => {
+    for (const e of existing) {
+      await vercelApi(`/v9/projects/${id}/env/${encodeURIComponent(e.id)}`, {
+        method: 'PATCH',
+        body: { value: env.value, target: env.target }
+      })
+    }
+  }
+
+  const existing = (known ?? (await list())).filter((e) => e.key === env.key)
+  if (existing.length) return update(existing)
+  try {
+    await vercelApi(`/v10/projects/${id}/env`, { method: 'POST', body: env })
+  } catch (err) {
+    // Created meanwhile (or missing from the list we had): update it instead
+    if (!/already exists/i.test((err as Error).message)) throw err
+    await update((await list()).filter((e) => e.key === env.key))
+  }
+}
+
 type Project = {
   id: string
   name: string

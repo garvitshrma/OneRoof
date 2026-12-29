@@ -64,6 +64,15 @@ const api = {
   },
   app: {
     setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme),
+    feedback: () => ipcRenderer.send('app:feedback'),
+    sendFeedback: (req: {
+      kind: 'problem' | 'idea' | 'love' | 'other'
+      title: string
+      text: string
+      withDetails: boolean
+    }) => ipcRenderer.invoke('feedback:send', req),
+    feedbackDetails: () => ipcRenderer.invoke('feedback:details'),
+    openIssue: (url: string) => ipcRenderer.send('feedback:open-issue', url),
     resetInfo: () => ipcRenderer.invoke('app:reset-info'),
     reset: () => ipcRenderer.invoke('app:reset'),
     restore: () => ipcRenderer.invoke('app:restore')

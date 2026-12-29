@@ -138,6 +138,7 @@ type QuickToMain =
   | { type: 'ai-decide'; itemId: string; approve: boolean }
   | { type: 'focus'; canvasId?: string; blockId?: string }
   | { type: 'open-ai' }
+  | { type: 'feedback' }
   | { type: 'add-folder'; folderPath: string; goOnline: boolean }
 type QuickSettings = { shortcut: string; label: string; pill: boolean; sound: boolean }
 type QuickState = {
@@ -240,6 +241,15 @@ declare global {
         onState: (callback: (state: UpdateInfo) => void) => () => void
       }
       app: {
+        feedback: () => void
+        sendFeedback: (req: {
+          kind: 'problem' | 'idea' | 'love' | 'other'
+          title: string
+          text: string
+          withDetails: boolean
+        }) => Promise<{ url: string; number: number }>
+        feedbackDetails: () => Promise<string>
+        openIssue: (url: string) => void
         setTheme: (theme: 'dark' | 'light') => void
         // "Start fresh" moves everything into a backup and restarts; restore brings it back
         resetInfo: () => Promise<{ canRestore: boolean; since?: number | null; packaged?: boolean }>

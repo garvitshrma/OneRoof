@@ -40,6 +40,8 @@ import ActivityPanel from './components/panels/ActivityPanel'
 import ProjectsPanel from './components/panels/ProjectsPanel'
 import TemplatesPanel from './components/panels/TemplatesPanel'
 import SettingsDialog from './components/settings/SettingsDialog'
+import FeedbackDialog from './components/FeedbackDialog'
+import { openFeedback } from './stores/feedback'
 import GhostNode from './nodes/GhostNode'
 import { setOpen, useAi } from './stores/ai'
 import { approve, ghostsFor, reject, send } from './ai/agent'
@@ -339,6 +341,10 @@ export default function App(): React.JSX.Element {
             }
             runHere({ kind: 'adopt', folderPath: c.folderPath, scan, goOnline: c.goOnline })
           })().catch(() => {})
+          return
+        }
+        if (c.type === 'feedback') {
+          openFeedback()
           return
         }
         if (c.type === 'open-ai') {
@@ -946,6 +952,7 @@ function Canvas({
   return (
     <div className="app">
       {panel === 'settings' && <SettingsDialog onClose={() => setPanel(null)} />}
+      <FeedbackDialog />
       <Rail active={panel} onPick={setPanel} />
       <TopBar
         saveState={saveState}

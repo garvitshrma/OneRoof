@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { isPickedFolder } from './folders'
 import { writeJsonAtomic } from './storage'
-import { vercelApi } from './vercel'
+import { putVercelEnv } from './vercel'
 
 // Wiring a frontend (Vercel) to a backend (Render). Two ways:
 //  env   -> set VITE_API_URL (or the framework's prefix) on Vercel. Needs a build step.
@@ -94,16 +94,12 @@ export function registerWiringIpc(): void {
     'wiring:set-vercel-env',
     async (_e, projectId: string, key: string, backendUrl: string) => {
       if (!/^[A-Z][A-Z0-9_]*$/.test(key)) throw new Error('Not a valid variable name')
-      await vercelApi(`/v10/projects/${encodeURIComponent(projectId)}/env`, {
-        method: 'POST',
-        query: { upsert: 'true' },
-        body: {
-          key,
-          value: httpsUrl(backendUrl),
-          type: 'encrypted',
-          visibility: 'config',
-          target: ['production', 'preview', 'development']
-        }
+      await putVercelEnv(projectId, {
+        key,
+        value: httpsUrl(backendUrl),
+        type: 'encrypted',
+        visibility: 'config',
+        target: ['production', 'preview', 'development']
       })
     }
   )
