@@ -37,7 +37,7 @@ oneroof runs on Windows 10 and 11. It's free during early access.
 
 ## Development
 
-You'll need [Node.js](https://nodejs.org) 20 or newer.
+You'll need [Node.js](https://nodejs.org) 20 or newer, other frameworks coming soon.
 
 ```bash
 npm install
