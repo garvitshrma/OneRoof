@@ -27,6 +27,8 @@ type PushResult = {
   filesChanged: number
   branch: string
   commitSha: string
+  message?: string
+  messageNote?: string
 }
 
 type SavedCanvas = {
@@ -371,6 +373,9 @@ declare global {
         cancelSignIn: () => Promise<void>
         signOut: () => Promise<void>
         push: (request: PushRequest) => Promise<PushResult>
+        suggestMessage: (
+          folderPath: string
+        ) => Promise<{ message: string; files: number; by?: 'ai' | 'rules'; why?: string }>
         onPushProgress: (
           callback: (update: { nodeId: string; message: string }) => void
         ) => () => void

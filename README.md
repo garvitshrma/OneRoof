@@ -81,9 +81,10 @@ src/
 ## Privacy and safety
 
 - **Your accounts, your keys.** Sign-ins and keys are stored encrypted on your computer (Electron `safeStorage`) and stay in the main process: never in the app's pages, the canvas files or the AI.
-- **No oneroof server.** oneroof talks directly to GitHub, Vercel and Render on your behalf.
+- **Your accounts are used directly.** oneroof talks straight to GitHub, Vercel and Render on your behalf. The only oneroof server writes commit notes, and it sees your GitHub sign-in once, to check who you are.
 - **Sign-ins happen on each service's own page,** in your own browser.
 - **The MCP server is off until you turn it on.** It listens only on your computer, needs a secret key, refuses requests from web pages, and asks before anything changes online.
+- **Commit notes.** When you save without a note and have an AI set up, your AI provider sees the names of changed files and the changed lines, with anything that looks like a key replaced by `[hidden]`. `.env` and key files are never read. Without an AI key of your own, that summary goes to the oneroof server (the `server/` folder), which writes the note and keeps nothing but a count of notes per day. If that isn't available, oneroof writes the note itself from the file names.
 - **Previews stay local.** Projects listen only on `127.0.0.1`, and the preview page runs locked away from oneroof and your files.
 
 ## Credits

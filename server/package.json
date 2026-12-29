@@ -1,0 +1,9 @@
+{
+  "name": "oneroof-api",
+  "private": true,
+  "description": "The oneroof server: writes commit notes for oneroof users",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  }
+}

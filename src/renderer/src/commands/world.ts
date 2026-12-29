@@ -128,7 +128,7 @@ export const githubPush = defineCommand({
     done(
       gh.id,
       n > 0
-        ? `Pushed ${n} file${n === 1 ? '' : 's'}${message ? `: "${message.split('\n')[0]}"` : ''}`
+        ? `Pushed ${n} file${n === 1 ? '' : 's'}${result.message ? `: "${result.message.split('\n')[0]}"` : ''}${result.messageNote ? `. ${result.messageNote}.` : ''}`
         : 'Already up to date'
     )
 

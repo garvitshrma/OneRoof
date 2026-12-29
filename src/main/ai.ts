@@ -284,6 +284,38 @@ async function plan(
   return { text: text.trim(), steps, rounds, finish }
 }
 
+// ───────────── Short answers ─────────────
+
+// One quick question, one short answer (commit messages and the like).
+// Returns null when no AI is set up, so callers can fall back to something simpler.
+export async function quickAnswer(
+  system: string,
+  user: string,
+  timeoutMs = 20_000
+): Promise<string | null> {
+  const s = loadSettings()
+  const key = readKey(s.provider)
+  if (!key || !s.model) return null
+  const res = (await callApi(
+    s,
+    key,
+    '/chat/completions',
+    {
+      model: s.model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user }
+      ],
+      temperature: 0.2,
+      // Reasoning models think before they answer, and that counts here too
+      max_tokens: 500,
+      ...reasoningOptions(s.model)
+    },
+    timeoutMs
+  )) as Completion
+  return res.choices?.[0]?.message?.content ?? null
+}
+
 // ───────────── IPC ─────────────
 
 export function registerAiIpc(): void {

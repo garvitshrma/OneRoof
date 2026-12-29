@@ -1,0 +1,26 @@
+# The oneroof server: writes commit notes for oneroof users.
+# Deploy from this folder with: wrangler deploy
+name = "oneroof-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+# Live at https://oneroof-api.oneroof.workers.dev; no extra preview addresses
+workers_dev = true
+preview_urls = false
+
+# Workers AI (the model that writes the notes)
+[ai]
+binding = "AI"
+
+# Counts notes per person per day. Create it once with:
+#   wrangler d1 create oneroof-limits
+# then paste the database_id it prints below.
+[[d1_databases]]
+binding = "DB"
+database_name = "oneroof-limits"
+database_id = "d5f0ffb8-1714-466d-903b-d950f3ce849e"
+
+[vars]
+NOTES_PER_USER_PER_DAY = "50"
+# Mistral Small uses about 50 of the 10,000 free Neurons a day per note (~200 notes)
+NOTES_PER_DAY_FOR_EVERYONE = "180"
+MIN_ACCOUNT_AGE_DAYS = "30"

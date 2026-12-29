@@ -48,6 +48,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
   // Push progress lives in the shared runs store, so it shows up here even
   // when the AI (not this button) started the push
   const push = useRun(id)
+  const [writing, setWriting] = useState<'busy' | string | null>(null) // null, busy, or a hint
 
   // Which Code node is plugged into our left handle?
   const connections = useNodeConnections({ handleType: 'target' })
@@ -92,6 +93,23 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
   function pushCode(): void {
     // Errors also land in the runs store, which this block displays
     cmd.run('github.push', { blockId: id }).catch(() => {})
+  }
+
+  // "Write it for me": oneroof suggests a note; the person can still edit it
+  async function suggestNote(): Promise<void> {
+    if (!code?.folderPath) return
+    setWriting('busy')
+    try {
+      const { message, files, why } = await window.oneroof.github.suggestMessage(code.folderPath)
+      if (!files) {
+        setWriting('Nothing has changed since the last save')
+        return
+      }
+      updateNodeData(id, { commitMessage: message })
+      setWriting(why ?? null)
+    } catch (err) {
+      setWriting(cleanError(err, 'Could not write a note'))
+    }
   }
 
   // What's still missing before we can push? (null = ready)
@@ -195,11 +213,22 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
             {data.repoUrl && push?.status !== 'running' && !missing && (
               <label className="field">
-                <span className="field-label">Commit message</span>
+                <span className="field-label commit-label">
+                  Commit message
+                  <button
+                    type="button"
+                    className="nodrag btn-link commit-write"
+                    disabled={writing === 'busy'}
+                    onClick={() => void suggestNote()}
+                    title="oneroof looks at what changed and writes a note you can edit"
+                  >
+                    {writing === 'busy' ? 'Writing…' : '✨ Write it for me'}
+                  </button>
+                </span>
                 <textarea
                   className="nodrag commit-input"
                   rows={2}
-                  placeholder="What changed? (optional)"
+                  placeholder="What changed? Leave it empty and oneroof writes one"
                   value={data.commitMessage ?? ''}
                   maxLength={500}
                   onChange={(e) => updateNodeData(id, { commitMessage: e.target.value })}
@@ -211,6 +240,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
                     }
                   }}
                 />
+                {writing && writing !== 'busy' && <span className="hint">{writing}</span>}
               </label>
             )}
 

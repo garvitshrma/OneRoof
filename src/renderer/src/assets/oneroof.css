@@ -2672,3 +2672,19 @@ html.view-preview body { background: #0b0b0c; color: #ececee; overflow: hidden; 
 
 /* oneroof's mark (components/Logo.tsx), drawn in one piece */
 .mark { display: block; flex: none; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.3)); }
+
+/* Commit message: "Write it for me" sits on the label row */
+.commit-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.commit-write {
+  font-size: 11px;
+  padding: 0;
+}
+.commit-write:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

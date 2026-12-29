@@ -6,6 +6,7 @@ import gitHttp from 'isomorphic-git/http/node'
 import { Agent } from 'https'
 import { getToken } from './github'
 import { isPickedFolder } from './folders'
+import { listChanges, writeCommitMessage, type Change } from './commit-message'
 
 // --- Types shared with the renderer ---
 
@@ -24,6 +25,8 @@ export type PushResult = {
   filesChanged: number
   branch: string
   commitSha: string
+  message?: string // the commit message used, when there was a new commit
+  messageNote?: string // set when oneroof wrote it from file names, saying why
 }
 
 type Report = (message: string) => void
@@ -271,10 +274,15 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   const matrix = await git.statusMatrix({ fs, dir })
   const toAdd: string[] = []
   const toRemove: string[] = []
+  const changes: Change[] = []
   for (const [filepath, head, workdir, stage] of matrix) {
     if (head === 1 && workdir === 1 && stage === 1) continue // unchanged
     if (workdir === 0) toRemove.push(filepath)
     else toAdd.push(filepath)
+    changes.push({
+      path: filepath,
+      kind: workdir === 0 ? 'removed' : head === 0 ? 'added' : 'changed'
+    })
   }
   if (toAdd.length) await git.add({ fs, dir, filepath: toAdd, parallel: true })
   for (const filepath of toRemove) await git.remove({ fs, dir, filepath })
@@ -289,16 +297,20 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
     name: user.name || owner,
     email: `${user.id}+${owner}@users.noreply.github.com`
   }
+  let message: string | undefined
+  let messageNote: string | undefined
   if (filesChanged > 0) {
+    // No note from the person: oneroof writes one from what changed
+    message = cleanMessage(req.message) ?? undefined
+    if (!message && !hasCommits) message = 'First version, saved with oneroof'
+    if (!message) {
+      report('Writing a note about what changed…')
+      const written = await writeCommitMessage(dir, changes)
+      message = written.message
+      messageNote = written.why
+    }
     report(`Saving ${filesChanged} file${filesChanged === 1 ? '' : 's'}…`)
-    await git.commit({
-      fs,
-      dir,
-      message:
-        cleanMessage(req.message) ??
-        (hasCommits ? 'Update from oneroof' : 'Initial commit from oneroof'),
-      author
-    })
+    await git.commit({ fs, dir, message, author })
   } else if (!hasCommits) {
     throw new Error('This folder is empty, so there is nothing to push yet')
   }
@@ -329,7 +341,15 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   if (!result.ok) throw new Error(result.error || 'GitHub rejected the upload')
 
   const commitSha = await git.resolveRef({ fs, dir, ref: branch })
-  return { repoUrl: repo.htmlUrl, fullName: repo.fullName, filesChanged, branch, commitSha }
+  return {
+    repoUrl: repo.htmlUrl,
+    fullName: repo.fullName,
+    filesChanged,
+    branch,
+    commitSha,
+    message,
+    messageNote
+  }
 }
 
 // --- IPC ---
@@ -337,6 +357,19 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
 const inProgress = new Set<string>() // simple lock: one push per folder at a time
 
 export function registerPushIpc(): void {
+  // "Write it for me": a suggested note for the changes now in the folder.
+  // Reads only; nothing is staged or saved.
+  ipcMain.handle('github:suggest-message', async (_e, folderPath: string) => {
+    const dir = resolve(String(folderPath))
+    if (!isPickedFolder(dir)) throw new Error('Please choose this folder again in the Code block')
+    if (!fs.existsSync(join(dir, '.git')))
+      return { message: 'First version, saved with oneroof', files: 0 }
+    const changes = await listChanges(dir)
+    if (changes.length === 0) return { message: '', files: 0 }
+    const { message, by, why } = await writeCommitMessage(dir, changes)
+    return { message, files: changes.length, by, why }
+  })
+
   ipcMain.handle('github:push', async (event, req: PushRequest) => {
     const dir = resolve(req.folderPath)
     if (!isPickedFolder(dir)) {

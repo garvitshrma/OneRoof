@@ -685,7 +685,7 @@ function RowDetails({
 
       <div className="quick-note">
         <input
-          placeholder="Save with a note: what changed?"
+          placeholder="What changed? (or just save: oneroof writes the note)"
           value={note}
           maxLength={200}
           disabled={disabled}
