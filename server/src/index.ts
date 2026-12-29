@@ -26,9 +26,10 @@ type Env = {
 }
 
 // Tried in order: if Cloudflare retires one, the next one answers.
-// Mistral Small: no thinking, answers in about 2 seconds.
-// Not used: Qwen 3 30B (retired 2026-11-20) and Gemma 4 (thinks for 12s+ even when asked not to).
-const MODELS = ['@cf/mistralai/mistral-small-3.1-24b-instruct']
+// Gemma 4 first: about 3x cheaper, under a second on small changes, but it can
+// stall on big ones. Then Mistral Small: dearer, but steady (about 2 seconds).
+// (Qwen 3 30B was retired on 2026-11-20.)
+const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/mistralai/mistral-small-3.1-24b-instruct']
 const MAX_SUMMARY = 7000
 const PASS_DAYS = 30
 
@@ -222,7 +223,7 @@ function shapeOf(out: unknown): string {
 const GONE = /\b(5028|5007)\b|deprecated|no such model|not found/i
 
 // Each model gets this long before the next one is tried
-const MODEL_TIME_MS = 12_000
+const MODEL_TIME_MS = 8_000
 
 class TookTooLong extends Error {}
 
@@ -254,6 +255,8 @@ async function runModel(env: Env, summary: string): Promise<{ note: string } | {
           ],
           max_tokens: 300,
           temperature: 0.2,
+          // Gemma thinks first by default; a commit note needs no thinking
+          ...(model.includes('gemma') ? { chat_template_kwargs: { enable_thinking: false } } : {})
         }),
         MODEL_TIME_MS
       )

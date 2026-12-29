@@ -194,6 +194,8 @@ const api = {
     cancelSignIn: () => ipcRenderer.invoke('github:cancel-sign-in'),
     signOut: () => ipcRenderer.invoke('github:sign-out'),
     push: (request: unknown) => ipcRenderer.invoke('github:push', request),
+    getCredit: () => ipcRenderer.invoke('github:get-credit'),
+    setCredit: (on: boolean) => ipcRenderer.invoke('github:set-credit', on),
     suggestMessage: (folderPath: string) =>
       ipcRenderer.invoke('github:suggest-message', folderPath),
     // Subscribe to live progress messages; returns a function that unsubscribes

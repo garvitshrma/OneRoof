@@ -89,7 +89,11 @@ export const githubPush = defineCommand({
   kind: 'world',
   summary:
     "Push the connected Code block's folder to GitHub (creates the repo the first time). Needs a repoName on the block. Optionally give a short commit message saying what changed.",
-  input: z.object({ blockId, message: z.string().max(500).optional() }),
+  input: z.object({
+    blockId,
+    message: z.string().max(500).optional(),
+    noteByOneroof: z.boolean().optional()
+  }),
   describe: (i) => `Push to GitHub (${i.blockId})`,
   run: async (i, ctx) => {
     const gh = block(ctx, i.blockId, 'github')
@@ -98,8 +102,11 @@ export const githubPush = defineCommand({
       description?: string
       visibility?: string
       commitMessage?: string
+      noteByOneroof?: boolean
     }
     const message = (i.message ?? data.commitMessage ?? '').trim() || undefined
+    // Notes oneroof wrote (its own steps, or "Write it for me") credit oneroof
+    const noteByOneroof = i.message ? i.noteByOneroof === true : data.noteByOneroof === true
     const code = upstream(ctx, gh.id, 'code')
     const folderPath = (code?.node.data as { folderPath?: string } | undefined)?.folderPath
     if (!code) throw new Error('Connect a Code block to this GitHub block first')
@@ -113,14 +120,16 @@ export const githubPush = defineCommand({
         repoName: data.repoName!,
         description: data.description,
         visibility: data.visibility === 'public' ? 'public' : 'private',
-        message
+        message,
+        noteByOneroof
       })
     )
     // The message was for this push only: clear the box
     patchData(ctx, gh.id, {
       repoUrl: result.repoUrl,
       repoFullName: result.fullName,
-      commitMessage: ''
+      commitMessage: '',
+      noteByOneroof: false
     })
     patchData(ctx, code.node.id, { isGitRepo: true })
     setLine(ctx, code.edgeId, 'edge--live')
@@ -257,7 +266,11 @@ export const vercelConnectBackend = defineCommand({
     // (and Vercel deploys every push)
     if (wired.mode === 'env') await run('vercel.deploy', { blockId: v.id })
     else if (wired.changed) {
-      await run('github.push', { blockId: gh.node.id, message: 'Forward /api to the backend' })
+      await run('github.push', {
+        blockId: gh.node.id,
+        message: 'Forward /api to the backend',
+        noteByOneroof: true
+      })
     }
     done(
       v.id,
@@ -428,7 +441,11 @@ export const renderCreate = defineCommand({
         startCommand: d.startCommand!
       })
       setRun(r.id, { status: 'running', message: 'Pushing render.yaml to GitHub…', logs: [] })
-      await run('github.push', { blockId: gh.node.id, message: 'Add render.yaml for Render' })
+      await run('github.push', {
+        blockId: gh.node.id,
+        message: 'Add render.yaml for Render',
+        noteByOneroof: true
+      })
       // Already created (e.g. approved earlier)? Then just link it.
       const existing = await window.oneroof.render.findService(d.serviceName!)
       if (existing) return existing

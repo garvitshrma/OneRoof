@@ -21,6 +21,7 @@ database_id = "d5f0ffb8-1714-466d-903b-d950f3ce849e"
 
 [vars]
 NOTES_PER_USER_PER_DAY = "50"
-# Mistral Small uses about 50 of the 10,000 free Neurons a day per note (~200 notes)
-NOTES_PER_DAY_FOR_EVERYONE = "180"
+# A note uses about 4 to 20 Neurons with Gemma, about 50 when Mistral steps in.
+# The free 10,000 a day covers this cap even if a third of notes need Mistral.
+NOTES_PER_DAY_FOR_EVERYONE = "350"
 MIN_ACCOUNT_AGE_DAYS = "30"

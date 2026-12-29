@@ -54,7 +54,7 @@ async function post(path: string, body: unknown, pass?: string): Promise<unknown
       ...(pass ? { Authorization: `Bearer ${pass}` } : {})
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000) // the server tries up to two models, 12s each
+    signal: AbortSignal.timeout(25_000) // the server tries up to two models, 8s each
   })
   const data = (await res.json().catch(() => ({}))) as {
     error?: string

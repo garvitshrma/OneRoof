@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import fs from 'fs'
 import { join, resolve } from 'path'
 import git from 'isomorphic-git'
@@ -17,6 +17,7 @@ export type PushRequest = {
   description?: string
   visibility: 'private' | 'public'
   message?: string // commit message; a default is used if empty
+  noteByOneroof?: boolean // the message came from "Write it for me" (maybe edited)
 }
 
 export type PushResult = {
@@ -42,6 +43,26 @@ function cleanMessage(message?: string): string | null {
   return clean || null
 }
 /* eslint-enable no-control-regex */
+
+// --- Credit oneroof in commits it helped write ---
+
+// oneroof's own GitHub account. Its no-reply address makes GitHub show the
+// oneroof logo next to the person on commits it co-wrote.
+const ONEROOF_COAUTHOR = 'Co-authored-by: oneroof <375214382+tryoneroof@users.noreply.github.com>'
+
+const creditFile = (): string => join(app.getPath('userData'), 'commit-settings.json')
+
+function creditOn(): boolean {
+  try {
+    return JSON.parse(fs.readFileSync(creditFile(), 'utf8')).credit !== false
+  } catch {
+    return true // on unless the person turned it off
+  }
+}
+
+function withCredit(message: string): string {
+  return creditOn() ? `${message}\n\n${ONEROOF_COAUTHOR}` : message
+}
 
 // GitHub's rules for repo names (letters, numbers, . _ -)
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/
@@ -302,13 +323,17 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   if (filesChanged > 0) {
     // No note from the person: oneroof writes one from what changed
     message = cleanMessage(req.message) ?? undefined
+    // oneroof gets credit only for notes it wrote (a typed note is the person's alone)
+    let byOneroof = !message || req.noteByOneroof === true
     if (!message && !hasCommits) message = 'First version, saved with oneroof'
     if (!message) {
       report('Writing a note about what changed…')
       const written = await writeCommitMessage(dir, changes)
       message = written.message
       messageNote = written.why
+      byOneroof = true
     }
+    if (byOneroof) message = withCredit(message)
     report(`Saving ${filesChanged} file${filesChanged === 1 ? '' : 's'}…`)
     await git.commit({ fs, dir, message, author })
   } else if (!hasCommits) {
@@ -357,6 +382,12 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
 const inProgress = new Set<string>() // simple lock: one push per folder at a time
 
 export function registerPushIpc(): void {
+  ipcMain.handle('github:get-credit', () => creditOn())
+  ipcMain.handle('github:set-credit', (_e, on: boolean) => {
+    fs.writeFileSync(creditFile(), JSON.stringify({ credit: on === true }))
+    return creditOn()
+  })
+
   // "Write it for me": a suggested note for the changes now in the folder.
   // Reads only; nothing is staged or saved.
   ipcMain.handle('github:suggest-message', async (_e, folderPath: string) => {

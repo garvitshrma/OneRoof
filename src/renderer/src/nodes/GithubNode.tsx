@@ -19,6 +19,7 @@ type GithubNodeData = {
   repoUrl?: string
   repoFullName?: string
   commitMessage?: string
+  noteByOneroof?: boolean // the note came from "Write it for me"
 }
 type GithubNodeType = Node<GithubNodeData, 'github'>
 
@@ -105,7 +106,7 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
         setWriting('Nothing has changed since the last save')
         return
       }
-      updateNodeData(id, { commitMessage: message })
+      updateNodeData(id, { commitMessage: message, noteByOneroof: true })
       setWriting(why ?? null)
     } catch (err) {
       setWriting(cleanError(err, 'Could not write a note'))
@@ -231,7 +232,13 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
                   placeholder="What changed? Leave it empty and oneroof writes one"
                   value={data.commitMessage ?? ''}
                   maxLength={500}
-                  onChange={(e) => updateNodeData(id, { commitMessage: e.target.value })}
+                  onChange={(e) =>
+                    updateNodeData(id, {
+                      commitMessage: e.target.value,
+                      // Edited is still co-written; cleared and retyped is the person's own
+                      ...(e.target.value.trim() ? {} : { noteByOneroof: false })
+                    })
+                  }
                   onKeyDown={(e) => {
                     // Ctrl+Enter pushes, like committing in an editor
                     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

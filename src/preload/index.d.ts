@@ -19,6 +19,7 @@ type PushRequest = {
   description?: string
   visibility: 'private' | 'public'
   message?: string
+  noteByOneroof?: boolean
 }
 
 type PushResult = {
@@ -373,6 +374,8 @@ declare global {
         cancelSignIn: () => Promise<void>
         signOut: () => Promise<void>
         push: (request: PushRequest) => Promise<PushResult>
+        getCredit: () => Promise<boolean>
+        setCredit: (on: boolean) => Promise<boolean>
         suggestMessage: (
           folderPath: string
         ) => Promise<{ message: string; files: number; by?: 'ai' | 'rules'; why?: string }>

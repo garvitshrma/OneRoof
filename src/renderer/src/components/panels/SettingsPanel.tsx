@@ -91,6 +91,34 @@ function FreshStartRow(): React.JSX.Element {
   )
 }
 
+// oneroof as co-author on commits whose note it wrote
+function CreditRow(): React.JSX.Element {
+  const [on, setOn] = useState(true)
+  useEffect(() => {
+    window.oneroof.github.getCredit().then(setOn)
+  }, [])
+  return (
+    <div className="settings-row">
+      <div>
+        <strong>Credit oneroof in my commits</strong>
+        <span>
+          When oneroof writes the note, GitHub shows it as co-author beside you. Notes you type are
+          yours alone.
+        </span>
+      </div>
+      <button
+        className={`switch${on ? ' is-on' : ''}`}
+        role="switch"
+        aria-checked={on}
+        aria-label="Credit oneroof in my commits"
+        onClick={() => window.oneroof.github.setCredit(!on).then(setOn)}
+      >
+        <i />
+      </button>
+    </div>
+  )
+}
+
 function ThemeRow(): React.JSX.Element {
   const [choice, setChoice] = useState<ThemeChoice>(themeChoice)
   const pick = (c: ThemeChoice): void => {
@@ -229,6 +257,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }): Rea
           Open AI
         </button>
       </div>
+      <CreditRow />
       <ThemeRow />
       <FreshStartRow />
       <Soon title="Updates">Check for new versions of oneroof and install them in one click.</Soon>
