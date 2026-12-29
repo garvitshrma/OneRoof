@@ -237,6 +237,15 @@ export default function QuickApp(): React.JSX.Element {
   const anyBusy = projects.some((p) => p.status === 'busy')
   const onlineCount = projects.filter((p) => p.status === 'online').length
 
+  // A downloaded update waiting for a restart
+  const [readyVersion, setReadyVersion] = useState<string | null>(null)
+  useEffect(() => {
+    const take = (u: { state: string; version?: string }): void =>
+      setReadyVersion(u.state === 'ready' ? (u.version ?? '') : null)
+    window.oneroof.updates.get().then(take)
+    return window.oneroof.updates.onState(take)
+  }, [])
+
   function sendAsk(): void {
     const text = ask.trim()
     if (!text || ai?.thinking) return
@@ -274,6 +283,13 @@ export default function QuickApp(): React.JSX.Element {
               </button>
               {shortcut && <kbd className="quick-kbd">{shortcut}</kbd>}
             </header>
+
+            {readyVersion && (
+              <div className="quick-update">
+                <span>oneroof {readyVersion} is ready</span>
+                <button onClick={() => window.oneroof.updates.install()}>Restart</button>
+              </div>
+            )}
 
             <div className="quick-hello">
               <h1>

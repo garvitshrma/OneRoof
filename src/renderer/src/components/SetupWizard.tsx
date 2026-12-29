@@ -201,7 +201,10 @@ function GithubRow({ state, setState, why }: RowProps): React.JSX.Element {
 function VercelRow({ state, setState, why }: RowProps): React.JSX.Element {
   async function connect(): Promise<void> {
     try {
-      setState({ state: 'busy', note: 'Vercel opened in your browser. Approve oneroof there.' })
+      setState({
+        state: 'busy',
+        note: 'Vercel opened in your browser. Pick your account and press Connect.'
+      })
       await window.oneroof.vercel.startSignIn()
       const user = await window.oneroof.vercel.finishSignIn()
       setState(

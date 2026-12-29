@@ -1,5 +1,13 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
+type UpdateInfo = {
+  state: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error'
+  version?: string // the new version (downloading, ready)
+  percent?: number
+  message?: string // error, in words for a person
+  checkedAt?: number
+}
+
 type FolderInfo = {
   folderPath: string
   projectName: string
@@ -224,6 +232,12 @@ declare global {
       project: {
         scan: (folderPath: string) => Promise<ProjectScan>
         findExisting: (repoFullName: string) => Promise<ExistingOnline>
+      }
+      updates: {
+        get: () => Promise<UpdateInfo & { appVersion: string; packaged: boolean }>
+        check: () => Promise<UpdateInfo>
+        install: () => void
+        onState: (callback: (state: UpdateInfo) => void) => () => void
       }
       app: {
         setTheme: (theme: 'dark' | 'light') => void

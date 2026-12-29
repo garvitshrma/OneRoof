@@ -9,7 +9,6 @@ import {
   ActivityIcon,
   CanvasIcon,
   GearIcon,
-  PlugIcon,
   PlusIcon,
   ProjectsIcon,
   RedoIcon,
@@ -18,7 +17,7 @@ import {
   UndoIcon
 } from './shellIcons'
 
-export type PanelId = 'projects' | 'activity' | 'templates' | 'connections' | 'settings'
+export type PanelId = 'projects' | 'activity' | 'templates' | 'settings'
 
 const TOP: Array<{ id: PanelId | null; label: string; Icon: () => React.JSX.Element }> = [
   { id: null, label: 'Canvas', Icon: () => <CanvasIcon /> },
@@ -26,9 +25,9 @@ const TOP: Array<{ id: PanelId | null; label: string; Icon: () => React.JSX.Elem
   { id: 'activity', label: 'Activity', Icon: () => <ActivityIcon /> },
   { id: 'templates', label: 'Templates', Icon: () => <TemplatesIcon /> }
 ]
+// Accounts live in Settings now (Settings → Accounts)
 const BOTTOM: typeof TOP = [
-  { id: 'connections', label: 'Connections', Icon: () => <PlugIcon /> },
-  { id: 'settings', label: 'Settings', Icon: () => <GearIcon /> }
+  { id: 'settings', label: 'Settings (Ctrl+,)', Icon: () => <GearIcon /> }
 ]
 
 export function Rail({

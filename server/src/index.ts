@@ -14,6 +14,7 @@ type D1Result<T> = { results?: T[] }
 type D1Statement = {
   bind: (...values: unknown[]) => D1Statement
   first: <T>() => Promise<T | null>
+  run: () => Promise<unknown>
   all: <T>() => Promise<D1Result<T>>
 }
 type Env = {
@@ -23,6 +24,10 @@ type Env = {
   NOTES_PER_USER_PER_DAY: string
   NOTES_PER_DAY_FOR_EVERYONE: string
   MIN_ACCOUNT_AGE_DAYS: string
+  // Vercel integration ("Connect Vercel" in oneroof)
+  VERCEL_CLIENT_ID: string
+  VERCEL_CLIENT_SECRET: string
+  VERCEL_SLUG: string
 }
 
 // Tried in order: if Cloudflare retires one, the next one answers.
@@ -83,11 +88,15 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 
 // --- The oneroof pass: "GitHub user 12345, valid until ...", signed by this server ---
 
-type Pass = { uid: number; exp: number }
+type Pass = { uid: number; exp: number; born?: number } // born: GitHub account creation (ms)
 
-async function makePass(env: Env, uid: number): Promise<{ pass: string; exp: number }> {
+async function makePass(
+  env: Env,
+  uid: number,
+  born: number
+): Promise<{ pass: string; exp: number }> {
   const exp = Date.now() + PASS_DAYS * 86_400_000
-  const body = b64url(enc.encode(JSON.stringify({ uid, exp } satisfies Pass)))
+  const body = b64url(enc.encode(JSON.stringify({ uid, exp, born } satisfies Pass)))
   const sig = await crypto.subtle.sign('HMAC', await hmacKey(env.PASS_SECRET), enc.encode(body))
   return { pass: `${body}.${b64url(sig)}`, exp }
 }
@@ -150,11 +159,8 @@ async function handlePass(req: Request, env: Env): Promise<Response> {
   const user = (await res.json()) as { id?: number; created_at?: string }
   if (typeof user.id !== 'number') return fail(502, 'github-unavailable', "GitHub didn't answer properly")
 
-  const ageDays = (Date.now() - Date.parse(user.created_at ?? '')) / 86_400_000
-  if (!(ageDays >= Number(env.MIN_ACCOUNT_AGE_DAYS))) {
-    return fail(403, 'account-too-new', 'Free notes start once your GitHub account is a month old')
-  }
-  const { pass, exp } = await makePass(env, user.id)
+  const born = Date.parse(user.created_at ?? '') || Date.now()
+  const { pass, exp } = await makePass(env, user.id, born)
   return json({ pass, expiresAt: exp })
 }
 
@@ -286,6 +292,12 @@ async function handleNote(req: Request, env: Env): Promise<Response> {
   const pass = await readPass(env, req.headers.get('Authorization'))
   if (!pass) return fail(401, 'pass-invalid', 'Sign in again to get free notes')
 
+  // Free notes start once the GitHub account is a month old (stops throwaway accounts)
+  const ageDays = (Date.now() - (pass.born ?? 0)) / 86_400_000
+  if (!(ageDays >= Number(env.MIN_ACCOUNT_AGE_DAYS))) {
+    return fail(403, 'account-too-new', 'Free notes start once your GitHub account is a month old')
+  }
+
   const body = (await req.json().catch(() => null)) as { summary?: unknown } | null
   const summary = typeof body?.summary === 'string' ? body.summary : ''
   if (!summary.trim()) return fail(400, 'bad-request', 'Nothing to describe')
@@ -305,18 +317,193 @@ async function handleNote(req: Request, env: Env): Promise<Response> {
   return json({ note: result.note })
 }
 
+// ───────────── Vercel ─────────────
+// oneroof connects to Vercel as an integration. The flow:
+//  1. oneroof opens vercel.com/integrations/<slug>/new?state=<random>
+//  2. The person clicks Connect; Vercel sends them to /vercel/callback here
+//  3. This server swaps the code for the installation id and keeps it under the state
+//  4. oneroof claims it with /v1/vercel/claim (state + oneroof pass)
+//  5. Whenever oneroof needs to call Vercel, /v1/vercel/token gives a 1-hour token
+// The integration's secret never leaves this server; no token is ever stored.
+
+const CALLBACK = 'https://oneroof-api.oneroof.workers.dev/vercel/callback'
+const STATE = /^[A-Za-z0-9_-]{32,128}$/
+const CLAIM_MINUTES = 15
+
+function page(title: string, text: string, link?: { href: string; label: string }): Response {
+  const esc = (t: string): string =>
+    t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101218;color:#ececee;font:16px/1.5 system-ui,sans-serif}
+main{max-width:420px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0 8px}p{color:#9a9aa1;margin:0 0 22px}
+a{display:inline-block;padding:10px 18px;border-radius:999px;background:#232327;color:#ececee;text-decoration:none;border:1px solid #34343a}</style></head>
+<body><main><h1>${esc(title)}</h1><p>${esc(text)}</p>${link ? `<a href="${esc(link.href)}">${esc(link.label)}</a>` : ''}</main></body></html>`,
+    { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+  )
+}
+
+async function vercelTokenRequest(env: Env, form: Record<string, string>, basic: boolean): Promise<Response> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' }
+  if (basic) headers.Authorization = `Basic ${btoa(`${env.VERCEL_CLIENT_ID}:${env.VERCEL_CLIENT_SECRET}`)}`
+  return fetch('https://api.vercel.com/v2/oauth/access_token', {
+    method: 'POST',
+    headers,
+    body: new URLSearchParams(form)
+  })
+}
+
+// Step 3: Vercel sends the person here after they click Connect
+async function handleVercelCallback(url: URL, env: Env): Promise<Response> {
+  const code = url.searchParams.get('code') ?? ''
+  const state = url.searchParams.get('state') ?? ''
+  const next = url.searchParams.get('next') ?? ''
+  const back = /^https:\/\/vercel\.com\//.test(next) ? { href: next, label: 'Back to Vercel' } : undefined
+  if (!code || !STATE.test(state)) {
+    return page('Start from oneroof', 'Open oneroof and press Connect Vercel there, so it knows this connection is yours.', back)
+  }
+  const res = await vercelTokenRequest(
+    env,
+    {
+      client_id: env.VERCEL_CLIENT_ID,
+      client_secret: env.VERCEL_CLIENT_SECRET,
+      code,
+      redirect_uri: CALLBACK
+    },
+    false
+  )
+  const data = (await res.json().catch(() => ({}))) as {
+    installation_id?: string
+    team_id?: string | null
+    error?: string | { code?: string; message?: string }
+    error_description?: string
+  }
+  const installation = data.installation_id ?? url.searchParams.get('configurationId') ?? ''
+  if (!res.ok || !installation) {
+    // Vercel's own reason (never the code or the secret)
+    const why =
+      typeof data.error === 'string'
+        ? `${data.error} ${data.error_description ?? ''}`
+        : `${data.error?.code ?? ''} ${data.error?.message ?? ''}`
+    console.error(
+      `vercel callback: code exchange failed (${res.status}) ${why.trim()} [client id set: ${!!env.VERCEL_CLIENT_ID}, secret set: ${!!env.VERCEL_CLIENT_SECRET}]`
+    )
+    return page("Vercel didn't finish connecting", 'Go back to oneroof and press Connect Vercel again.', back)
+  }
+  // The token from this exchange is deliberately not kept (Vercel: use short-lived tokens)
+  await env.DB.prepare(
+    `INSERT INTO vercel_pending (state, installation_id, team_id, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (state) DO UPDATE SET installation_id = excluded.installation_id, team_id = excluded.team_id, created_at = excluded.created_at`
+  )
+    .bind(state, installation, data.team_id ?? url.searchParams.get('teamId'), Date.now())
+    .run()
+  return page('Vercel is connected', 'You can go back to oneroof now. It picks up the connection by itself.', back)
+}
+
+type Install = { installation_id: string; team_id: string | null }
+
+// Step 4: oneroof claims the connection it started
+async function handleVercelClaim(req: Request, env: Env, pass: Pass): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { state?: unknown } | null
+  const state = typeof body?.state === 'string' ? body.state : ''
+  if (!STATE.test(state)) return fail(400, 'bad-request', 'Start the Vercel connection from oneroof')
+  const row = await env.DB.prepare(
+    'SELECT installation_id, team_id FROM vercel_pending WHERE state = ? AND created_at > ?'
+  )
+    .bind(state, Date.now() - CLAIM_MINUTES * 60_000)
+    .first<Install>()
+  if (!row) return fail(404, 'not-yet', 'Waiting for you to press Connect on Vercel')
+  await env.DB.prepare('DELETE FROM vercel_pending WHERE state = ?').bind(state).run()
+  await env.DB.prepare(
+    `INSERT INTO vercel_installs (user_id, installation_id, team_id) VALUES (?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET installation_id = excluded.installation_id, team_id = excluded.team_id`
+  )
+    .bind(pass.uid, row.installation_id, row.team_id)
+    .run()
+  return json({ connected: true, teamId: row.team_id })
+}
+
+async function installFor(env: Env, pass: Pass): Promise<Install | null> {
+  return env.DB.prepare('SELECT installation_id, team_id FROM vercel_installs WHERE user_id = ?')
+    .bind(pass.uid)
+    .first<Install>()
+}
+
+async function shortLivedToken(env: Env, install: Install): Promise<{ token: string; expiresIn: number } | 'gone'> {
+  const res = await vercelTokenRequest(
+    env,
+    { grant_type: 'client_credentials', installation_id: install.installation_id },
+    true
+  )
+  const data = (await res.json().catch(() => ({}))) as {
+    access_token?: string
+    expires_in?: number
+    error?: string
+  }
+  if (data.error === 'invalid_grant') return 'gone' // uninstalled on vercel.com
+  if (!res.ok || !data.access_token) {
+    console.error(`vercel token: ${res.status} ${data.error ?? ''}`)
+    throw new Error('vercel token request failed')
+  }
+  return { token: data.access_token, expiresIn: data.expires_in ?? 3600 }
+}
+
+// Step 5: a fresh 1-hour token for this person's Vercel
+async function handleVercelToken(env: Env, pass: Pass): Promise<Response> {
+  const install = await installFor(env, pass)
+  if (!install) return fail(401, 'vercel-not-connected', 'Connect Vercel in oneroof first')
+  const t = await shortLivedToken(env, install)
+  if (t === 'gone') {
+    await env.DB.prepare('DELETE FROM vercel_installs WHERE user_id = ?').bind(pass.uid).run()
+    return fail(401, 'vercel-not-connected', 'oneroof was removed from your Vercel account. Connect it again.')
+  }
+  return json({ token: t.token, expiresIn: t.expiresIn, teamId: install.team_id })
+}
+
+// Sign out: remove the integration from the person's Vercel account too
+async function handleVercelDisconnect(env: Env, pass: Pass): Promise<Response> {
+  const install = await installFor(env, pass)
+  if (install) {
+    const t = await shortLivedToken(env, install).catch(() => 'gone' as const)
+    if (t !== 'gone') {
+      const team = install.team_id ? `?teamId=${encodeURIComponent(install.team_id)}` : ''
+      await fetch(
+        `https://api.vercel.com/v1/integrations/configuration/${encodeURIComponent(install.installation_id)}${team}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${t.token}` } }
+      ).catch(() => null)
+    }
+    await env.DB.prepare('DELETE FROM vercel_installs WHERE user_id = ?').bind(pass.uid).run()
+  }
+  return json({ disconnected: true })
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
     // Only oneroof itself calls this. Web pages are turned away.
     if (req.headers.get('Origin')) return fail(403, 'forbidden', 'Not available from web pages')
     if (req.method === 'GET' && url.pathname === '/') return json({ ok: true, service: 'oneroof' })
+    if (req.method === 'GET' && url.pathname === '/vercel/callback') {
+      try {
+        return await handleVercelCallback(url, env)
+      } catch (err) {
+        console.error(`failed at vercel callback: ${(err as Error)?.message}`)
+        return page('Something went wrong', 'Go back to oneroof and press Connect Vercel again.')
+      }
+    }
     if (req.method !== 'POST') return fail(405, 'method', 'Use POST')
     if (!env.PASS_SECRET) return fail(500, 'setup', 'The server is missing its secret')
     step = url.pathname
     try {
       if (url.pathname === '/v1/pass') return await handlePass(req, env)
       if (url.pathname === '/v1/commit-note') return await handleNote(req, env)
+      if (url.pathname.startsWith('/v1/vercel/')) {
+        const pass = await readPass(env, req.headers.get('Authorization'))
+        if (!pass) return fail(401, 'pass-invalid', 'Sign in again')
+        if (url.pathname === '/v1/vercel/claim') return await handleVercelClaim(req, env, pass)
+        if (url.pathname === '/v1/vercel/token') return await handleVercelToken(env, pass)
+        if (url.pathname === '/v1/vercel/disconnect') return await handleVercelDisconnect(env, pass)
+      }
       return fail(404, 'not-found', 'Not found')
     } catch (err) {
       // The log gets the step and the error's own words, never the request.

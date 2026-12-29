@@ -4,7 +4,7 @@ import { cleanError } from '../commands'
 import { MODES, setMode, setOpen, useAi, type ChatItem, type Plan } from '../stores/ai'
 import { approve, needsApproval, reject, send } from '../ai/agent'
 
-type Settings = Awaited<ReturnType<typeof window.oneroof.ai.getSettings>>
+export type AiSettingsData = Awaited<ReturnType<typeof window.oneroof.ai.getSettings>>
 
 const SUGGESTIONS = [
   'Put my folder on GitHub and deploy it to Vercel',
@@ -35,7 +35,7 @@ export default function AiDock({
   edges: Edge[]
 }): React.JSX.Element | null {
   const { items, thinking, mode, open } = useAi()
-  const [settings, setSettings] = useState<Settings | null>(null)
+  const [settings, setSettings] = useState<AiSettingsData | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [draft, setDraft] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
@@ -235,11 +235,11 @@ function PlanCard({
   )
 }
 
-function AiSettings({
+export function AiSettings({
   settings,
   onChange
 }: {
-  settings: Settings
+  settings: AiSettingsData
   onChange: () => Promise<void>
 }): React.JSX.Element {
   const [key, setKey] = useState('')

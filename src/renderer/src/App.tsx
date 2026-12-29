@@ -39,8 +39,7 @@ import { Rail, StatusBar, TopBar, type PanelId, type SaveState } from './compone
 import ActivityPanel from './components/panels/ActivityPanel'
 import ProjectsPanel from './components/panels/ProjectsPanel'
 import TemplatesPanel from './components/panels/TemplatesPanel'
-import ConnectionsPanel from './components/panels/ConnectionsPanel'
-import SettingsPanel from './components/panels/SettingsPanel'
+import SettingsDialog from './components/settings/SettingsDialog'
 import GhostNode from './nodes/GhostNode'
 import { setOpen, useAi } from './stores/ai'
 import { approve, ghostsFor, reject, send } from './ai/agent'
@@ -880,6 +879,18 @@ function Canvas({
   const [panel, setPanel] = useState<PanelId | null>(null)
   const theme = useTheme()
 
+  // Ctrl+, opens Settings, like most apps (it works even while typing)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault()
+        setPanel((p) => (p === 'settings' ? null : 'settings'))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const closeSetup = useCallback(() => {
     try {
       localStorage.setItem(SETUP_DONE, '1')
@@ -934,6 +945,7 @@ function Canvas({
 
   return (
     <div className="app">
+      {panel === 'settings' && <SettingsDialog onClose={() => setPanel(null)} />}
       <Rail active={panel} onPick={setPanel} />
       <TopBar
         saveState={saveState}
@@ -988,8 +1000,6 @@ function Canvas({
             onDone={(text) => say(text)}
           />
         )}
-        {panel === 'connections' && <ConnectionsPanel onClose={() => setPanel(null)} />}
-        {panel === 'settings' && <SettingsPanel onClose={() => setPanel(null)} />}
 
         {nodes.length === 0 && (
           <div className="empty-hint">

@@ -199,7 +199,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
           <>
             <p className="hint">Sign in once to put your project online.</p>
             <button className="nodrag btn btn--secondary" onClick={signIn}>
-              Sign in with Vercel
+              Connect Vercel
             </button>
             {auth.error && <div className="message message--error">{auth.error}</div>}
           </>
@@ -210,7 +210,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
         {auth.status === 'waiting' && (
           <>
             <div className="status status--busy">
-              Vercel opened in your browser. Approve oneroof there.
+              Vercel opened in your browser. Pick your account and press Connect.
             </div>
             <button
               className="nodrag btn btn--ghost"

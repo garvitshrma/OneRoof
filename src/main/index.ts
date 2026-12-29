@@ -16,6 +16,7 @@ import { openQuickPanel, registerQuickIpc, setupQuick, showMainWindow } from './
 import { registerMcpIpc, setupMcp } from './mcp'
 import { registerResetIpc, runPendingReset } from './reset'
 import { registerPreviewIpc } from './preview'
+import { registerUpdaterIpc, setupUpdater } from './updater'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
 import icon from '../../resources/window.png?asset'
@@ -187,6 +188,8 @@ app.whenReady().then(() => {
   registerMcpIpc()
   registerResetIpc()
   registerPreviewIpc()
+  registerUpdaterIpc()
+  setupUpdater()
 
   // The window's own colours (title bar buttons, background) follow the theme
   ipcMain.on('app:theme', (e, theme: unknown) => {

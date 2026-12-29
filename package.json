@@ -24,8 +24,9 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@xyflow/react": "^13.1.0",
+    "electron-updater": "^6.8.11",
     "isomorphic-git": "^1.45.16",
-    "vercel": "^69.10.0",
+    "simple-icons": "^16.42.0",
     "zod": "^4.6.7",
     "zustand": "^5.1.1"
   },

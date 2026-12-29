@@ -1,8 +1,6 @@
+// The rows the Settings window is made of (see SettingsDialog.tsx)
 import { useEffect, useState } from 'react'
-import { setOpen } from '../../stores/ai'
 import { setThemeChoice, themeChoice, type ThemeChoice } from '../../theme'
-import Panel, { Soon } from './Panel'
-import AiEditorsSettings from './AiEditorsSettings'
 import { confirmDialog } from '../confirm'
 
 // Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
@@ -27,7 +25,7 @@ function toAccelerator(e: KeyboardEvent): string | null {
 
 // Start fresh: see oneroof as a new user does. Everything goes into a backup
 // (nothing is deleted) and can be brought back from here.
-function FreshStartRow(): React.JSX.Element {
+export function FreshStartRow(): React.JSX.Element {
   const [info, setInfo] = useState<{
     canRestore: boolean
     since?: number | null
@@ -91,8 +89,65 @@ function FreshStartRow(): React.JSX.Element {
   )
 }
 
+// oneroof's own version, and updates to it
+type UpdateInfo = Awaited<ReturnType<typeof window.oneroof.updates.check>>
+
+function updateText(u: UpdateInfo | null, packaged: boolean): string {
+  if (!packaged) return 'Updates work in the installed app, not when running from source.'
+  switch (u?.state) {
+    case 'checking':
+      return 'Checking for a new version…'
+    case 'none':
+      return "You're on the newest version."
+    case 'downloading':
+      return `Downloading ${u.version ?? 'the new version'}… ${u.percent ?? 0}%`
+    case 'ready':
+      return `Version ${u.version} is ready. Restart oneroof to finish.`
+    case 'error':
+      return u.message ?? "Couldn't check for updates."
+    default:
+      return 'oneroof checks for new versions by itself and installs them when you restart.'
+  }
+}
+
+export function UpdatesRow(): React.JSX.Element {
+  const [u, setU] = useState<UpdateInfo | null>(null)
+  const [appVersion, setAppVersion] = useState('')
+  const [packaged, setPackaged] = useState(true)
+  useEffect(() => {
+    window.oneroof.updates.get().then((info) => {
+      setU(info)
+      setAppVersion(info.appVersion)
+      setPackaged(info.packaged)
+    })
+    return window.oneroof.updates.onState(setU)
+  }, [])
+  const busy = u?.state === 'checking' || u?.state === 'downloading'
+  return (
+    <div className="settings-row">
+      <div>
+        <strong>Updates{appVersion ? ` · oneroof ${appVersion}` : ''}</strong>
+        <span>{updateText(u, packaged)}</span>
+      </div>
+      {u?.state === 'ready' ? (
+        <button className="btn btn--primary" onClick={() => window.oneroof.updates.install()}>
+          Restart to update
+        </button>
+      ) : (
+        <button
+          className="btn btn--secondary"
+          disabled={!packaged || busy}
+          onClick={() => window.oneroof.updates.check().then(setU)}
+        >
+          {busy ? 'Checking…' : 'Check now'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 // oneroof as co-author on commits whose note it wrote
-function CreditRow(): React.JSX.Element {
+export function CreditRow(): React.JSX.Element {
   const [on, setOn] = useState(true)
   useEffect(() => {
     window.oneroof.github.getCredit().then(setOn)
@@ -119,7 +174,7 @@ function CreditRow(): React.JSX.Element {
   )
 }
 
-function ThemeRow(): React.JSX.Element {
+export function ThemeRow(): React.JSX.Element {
   const [choice, setChoice] = useState<ThemeChoice>(themeChoice)
   const pick = (c: ThemeChoice): void => {
     setChoice(c)
@@ -154,7 +209,7 @@ function ThemeRow(): React.JSX.Element {
   )
 }
 
-function QuickSettings(): React.JSX.Element {
+export function QuickSettings(): React.JSX.Element {
   const [s, setS] = useState<{
     shortcut: string
     label: string
@@ -240,27 +295,5 @@ function QuickSettings(): React.JSX.Element {
         </button>
       </div>
     </>
-  )
-}
-
-export default function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
-  return (
-    <Panel title="Settings" onClose={onClose}>
-      <QuickSettings />
-      <AiEditorsSettings />
-      <div className="settings-row">
-        <div>
-          <strong>AI</strong>
-          <span>Provider, key and model live in the chat&apos;s ⚙ for now.</span>
-        </div>
-        <button className="btn btn--secondary" onClick={() => setOpen(true)}>
-          Open AI
-        </button>
-      </div>
-      <CreditRow />
-      <ThemeRow />
-      <FreshStartRow />
-      <Soon title="Updates">Check for new versions of oneroof and install them in one click.</Soon>
-    </Panel>
   )
 }

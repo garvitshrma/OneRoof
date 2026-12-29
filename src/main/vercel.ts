@@ -1,146 +1,60 @@
 import { bringBack, openInBrowser, whenBack } from './browser-sign-in'
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { spawn, type ChildProcess } from 'child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { serverCall, ServerSaid } from './oneroof-server'
 
 // Everything Vercel-related goes through this module (abstraction boundary).
-// Today it drives the official Vercel CLI; if "Sign in with Vercel" API access
-// opens up later, only this file needs to change.
+//
+// oneroof connects to Vercel as an integration ("oneroof" on Vercel). The
+// person clicks Connect on Vercel's own page once; no CLI, no keys to copy.
+// The integration's secret lives on the oneroof server (server/), which hands
+// oneroof a fresh token for each hour of work. Tokens are kept in memory only.
+// If "Sign in with Vercel" opens its API permissions later, only this file changes.
 
 export type VercelUser = { username: string }
 
-// oneroof's own private CLI config, so it never touches the user's terminal login
-function configDir(): string {
-  const dir = join(app.getPath('userData'), 'vercel-cli')
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
+// The integration's address on Vercel (vercel.com/integrations/<slug>)
+const VERCEL_SLUG = 'oneroof'
 
-// Find the CLI: the native binary if it's there, otherwise the JS launcher run
-// with Electron's built-in Node (so users never need to install Node or the CLI)
-function resolveCli(): { command: string; prefix: string[]; env: Record<string, string> } {
-  const exe = process.platform === 'win32' ? 'vercel.exe' : 'vercel'
-  const pkg = `vc-native-${process.platform}-${process.arch}`
-  // In the installed app the code is packed in app.asar, and programs that
-  // must run sit beside it in app.asar.unpacked. Electron reports a file
-  // inside app.asar as existing even when it's really in the unpacked folder,
-  // but Windows can't run anything from inside the archive. So look in the
-  // unpacked folder first, and never hand Windows a path inside app.asar.
-  const appPath = app.getAppPath()
-  const roots = appPath.endsWith('app.asar')
-    ? [appPath.replace(/app\.asar$/, 'app.asar.unpacked')]
-    : [appPath] // development: plain folders
-  for (const root of roots) {
-    const bin = join(root, 'node_modules', '@vercel', pkg, 'bin', exe)
-    if (existsSync(bin)) return { command: bin, prefix: [], env: {} }
-  }
-  return {
-    command: process.execPath,
-    prefix: [join(app.getAppPath(), 'node_modules', 'vercel', 'dist', 'vc.js')],
-    env: { ELECTRON_RUN_AS_NODE: '1' }
-  }
-}
-
-// Strip terminal colour codes so we can read the output as plain text
-/* eslint-disable no-control-regex */
-const stripAnsi = (text: string): string =>
-  text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '')
-
-/* eslint-enable no-control-regex */
-
-type RunResult = { code: number; output: string; stdout: string }
-
-function runVercel(
-  args: string[],
-  options: { cwd?: string; input?: string; onOutput?: (text: string) => void } = {}
-): { child: ChildProcess; done: Promise<RunResult> } {
-  const cli = resolveCli()
-  const child = spawn(cli.command, [...cli.prefix, ...args, '--global-config', configDir()], {
-    cwd: options.cwd ?? configDir(),
-    windowsHide: true,
-    env: {
-      ...process.env,
-      ...cli.env,
-      CI: '1', // don't let the CLI open the system browser; oneroof shows its own window
-      NO_COLOR: '1',
-      FORCE_COLOR: '0',
-      VERCEL_TELEMETRY_DISABLED: '1'
-    }
-  })
-  let output = ''
-  let stdout = ''
-  const collect = (chunk: Buffer, isStdout: boolean): void => {
-    const text = stripAnsi(chunk.toString())
-    output += text
-    if (isStdout) stdout += text
-    options.onOutput?.(text)
-  }
-  child.stdout?.on('data', (chunk: Buffer) => collect(chunk, true))
-  child.stderr?.on('data', (chunk: Buffer) => collect(chunk, false))
-  if (options.input !== undefined) {
-    child.stdin?.write(options.input)
-    child.stdin?.end()
-  }
-  const done = new Promise<RunResult>((resolve) => {
-    child.on('error', (err) => resolve({ code: -1, output: output + String(err), stdout }))
-    child.on('close', (code) => resolve({ code: code ?? -1, output, stdout }))
-  })
-  return { child, done }
-}
-
-/** The last meaningful line of CLI output, for friendly error messages */
-const lastLine = (output: string): string =>
-  output
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !/^[-\\|/⠁-⣿]$/.test(l))
-    .pop() ?? 'Vercel CLI failed'
-
-// Who is signed in. null only when the CLI says nobody is; a network hiccup
-// keeps the last known account, so oneroof doesn't look signed out.
+// Who is connected, remembered between starts so oneroof doesn't look signed
+// out every time the internet blinks
 const vercelUserFile = (): string => join(app.getPath('userData'), 'vercel-user.json')
 
-async function whoami(): Promise<VercelUser | null> {
-  const { done } = runVercel(['whoami'])
-  const { code, output } = await done
-  if (code !== 0) {
-    if (/not logged in|no existing credentials|log ?in|credentials/i.test(output)) {
-      rmSync(vercelUserFile(), { force: true })
-      return null
-    }
-    try {
-      return JSON.parse(readFileSync(vercelUserFile(), 'utf8')) as VercelUser
-    } catch {
-      return null
-    }
-  }
-  const lines = output
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  const username = lines.pop()
-  if (!username) return null
+function cachedUser(): VercelUser | null {
   try {
-    writeFileSync(vercelUserFile(), JSON.stringify({ username }))
+    return JSON.parse(readFileSync(vercelUserFile(), 'utf8')) as VercelUser
   } catch {
-    /* only a cache */
+    return null
   }
-  return { username }
 }
 
-// --- Sign-in session (one at a time) ---
-
-type LoginSession = {
-  child: ChildProcess
-  done: Promise<RunResult>
-  appWindow: BrowserWindow | null // oneroof's window, brought back after approval
-  cancelled: boolean
+function forgetVercel(): void {
+  rmSync(vercelUserFile(), { force: true })
+  token = null
 }
 
-let pending: LoginSession | null = null
+// --- Tokens: one hour each, from the oneroof server, kept in memory ---
 
-// --- Vercel REST API, called through the CLI's `vercel api` (it handles login + refresh) ---
+type Token = { token: string; teamId: string | null; until: number }
+let token: Token | null = null
+
+async function vercelToken(): Promise<Token> {
+  if (token && token.until > Date.now() + 2 * 60_000) return token
+  try {
+    const t = await serverCall<{ token: string; expiresIn: number; teamId: string | null }>(
+      '/v1/vercel/token'
+    )
+    token = { token: t.token, teamId: t.teamId, until: Date.now() + t.expiresIn * 1000 }
+    return token
+  } catch (err) {
+    if (err instanceof ServerSaid && err.code === 'vercel-not-connected') forgetVercel()
+    throw err
+  }
+}
+
+// --- Vercel REST API ---
 
 class VercelApiError extends Error {
   constructor(
@@ -154,34 +68,77 @@ class VercelApiError extends Error {
 
 export async function vercelApi<T>(
   endpoint: string,
-  options: { method?: string; body?: unknown; query?: Record<string, string> } = {}
+  options: { method?: string; body?: unknown; query?: Record<string, string> } = {},
+  retried = false
 ): Promise<T> {
-  const args = ['api', endpoint, '--raw', '-X', options.method ?? 'GET']
-  for (const [key, value] of Object.entries(options.query ?? {})) args.push('-q', `${key}=${value}`)
-  if (options.body !== undefined) args.push('--input', '-')
-  // the CLI asks for confirmation on DELETE; OneRoof's UI already asked the user
-  if (options.method === 'DELETE') args.push('--dangerously-skip-permissions')
-  const { done } = runVercel(args, {
-    input: options.body !== undefined ? JSON.stringify(options.body) : undefined
-  })
-  const { code, stdout, output } = await done
+  const t = await vercelToken()
+  const url = new URL(`https://api.vercel.com${endpoint}`)
+  for (const [key, value] of Object.entries(options.query ?? {})) url.searchParams.set(key, value)
+  // Installed on a team: every request names the team
+  if (t.teamId && !url.searchParams.has('teamId')) url.searchParams.set('teamId', t.teamId)
 
+  const res = await fetch(url, {
+    method: options.method ?? 'GET',
+    headers: {
+      Authorization: `Bearer ${t.token}`,
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    signal: AbortSignal.timeout(60_000)
+  })
+  const text = await res.text()
   let json: unknown = null
   try {
-    json = JSON.parse(stdout.trim() || 'null')
+    json = JSON.parse(text || 'null')
   } catch {
-    // not JSON (e.g. a plain-text CLI error)
+    // not JSON
   }
-  const error = (json as { error?: { code?: string; message?: string } } | null)?.error
-  if (code !== 0 || error) {
-    console.error(
-      `[vercel api] ${options.method ?? 'GET'} ${endpoint} failed (exit ${code}):\n${output.trim()}`
+  if (!res.ok) {
+    const error = (json as { error?: { code?: string; message?: string } } | null)?.error
+    // The hour ran out early, or the token was replaced: get a fresh one once
+    if (res.status === 401 && !retried) {
+      token = null
+      return vercelApi<T>(endpoint, options, true)
+    }
+    console.error(`[vercel api] ${options.method ?? 'GET'} ${endpoint} failed (${res.status})`)
+    throw new VercelApiError(
+      error?.message ?? `Vercel answered ${res.status}`,
+      error?.code ?? 'unknown',
+      res.status
     )
-    const status = Number(output.match(/\b(4\d\d|5\d\d)\b/)?.[1] ?? 0)
-    throw new VercelApiError(error?.message ?? lastLine(output), error?.code ?? 'unknown', status)
   }
   return json as T
 }
+
+// Who is connected. null when oneroof isn't connected to Vercel; a network
+// hiccup keeps the last known account.
+async function whoami(): Promise<VercelUser | null> {
+  const known = cachedUser()
+  if (!known) return null
+  try {
+    const { user } = await vercelApi<{ user: { username: string } }>('/v2/user')
+    const me = { username: user.username }
+    try {
+      writeFileSync(vercelUserFile(), JSON.stringify(me))
+    } catch {
+      /* only a cache */
+    }
+    return me
+  } catch (err) {
+    if (err instanceof ServerSaid && /not-connected|signed-out/.test(err.code)) return null
+    return known
+  }
+}
+
+// --- Connecting (one at a time) ---
+
+type ConnectSession = {
+  state: string // random; proves the connection on Vercel is the one this oneroof started
+  appWindow: BrowserWindow | null // oneroof's window, brought back after Connect
+  cancelled: boolean
+}
+
+let pending: ConnectSession | null = null
 
 type Project = {
   id: string
@@ -479,55 +436,41 @@ export async function latestDeployment(projectId: string): Promise<LatestDeploym
 export function registerVercelIpc(): void {
   ipcMain.handle('vercel:get-user', () => whoami())
 
-  // Step 1: start `vercel login`, catch its approval link, open it in the browser
+  // Step 1: open Vercel's Connect page for the oneroof integration
   ipcMain.handle('vercel:start-sign-in', async (event) => {
-    if (pending) {
-      pending.cancelled = true
-      pending.child.kill()
-      pending = null
-    }
-
-    let resolveUrl: (url: string) => void = () => {}
-    const urlFound = new Promise<string>((resolve) => (resolveUrl = resolve))
-    let seen = ''
-    const run = runVercel(['login'], {
-      onOutput: (text) => {
-        seen += text
-        const match = seen.match(/https:\/\/vercel\.com\/\S*(?:device|oauth)\S*/)
-        if (match) resolveUrl(match[0])
-      }
-    })
-
-    const url = await Promise.race([
-      urlFound,
-      run.done.then(({ output }) => {
-        throw new Error(lastLine(output))
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Vercel took too long to respond')), 30000)
-      )
-    ])
-
-    // Open Vercel's approval page in the user's own browser
-    const session: LoginSession = {
-      child: run.child,
-      done: run.done,
+    if (pending) pending.cancelled = true
+    const session: ConnectSession = {
+      state: randomBytes(32).toString('base64url'),
       appWindow: BrowserWindow.fromWebContents(event.sender),
       cancelled: false
     }
     pending = session
-    await openInBrowser(url)
+    await openInBrowser(
+      `https://vercel.com/integrations/${VERCEL_SLUG}/new?state=${encodeURIComponent(session.state)}`
+    )
     return { ok: true }
   })
 
-  // Step 2: wait for the CLI to finish logging in, then read who we are
+  // Step 2: wait until the person has pressed Connect, then read who they are
   ipcMain.handle('vercel:finish-sign-in', async () => {
     const session = pending
     if (!session) throw new Error('No sign-in in progress')
+    const giveUpAt = Date.now() + 15 * 60_000
     try {
-      const { code, output } = await session.done
-      if (session.cancelled) throw new Error('Sign-in cancelled')
-      if (code !== 0) throw new Error(lastLine(output))
+      for (;;) {
+        if (session.cancelled) throw new Error('Sign-in cancelled')
+        try {
+          await serverCall('/v1/vercel/claim', { state: session.state })
+          break
+        } catch (err) {
+          // "not-yet" just means they haven't pressed Connect: keep waiting
+          if (!(err instanceof ServerSaid && err.code === 'not-yet')) throw err
+        }
+        if (Date.now() > giveUpAt) throw new Error('Vercel sign-in timed out. Try again.')
+        await sleep(2000)
+      }
+      token = null
+      writeFileSync(vercelUserFile(), JSON.stringify({ username: '' }))
       bringBack(session.appWindow)
       return await whoami()
     } finally {
@@ -536,14 +479,13 @@ export function registerVercelIpc(): void {
   })
 
   ipcMain.handle('vercel:cancel-sign-in', () => {
-    if (!pending) return
-    pending.cancelled = true
-    pending.child.kill()
+    if (pending) pending.cancelled = true
   })
 
+  // Signing out also removes oneroof from the person's Vercel account
   ipcMain.handle('vercel:sign-out', async () => {
-    rmSync(vercelUserFile(), { force: true })
-    await runVercel(['logout']).done
+    await serverCall('/v1/vercel/disconnect').catch(() => null)
+    forgetVercel()
   })
 
   ipcMain.handle('vercel:latest-deployment', (_event, projectId: string) =>

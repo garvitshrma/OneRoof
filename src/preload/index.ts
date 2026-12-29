@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
+type UpdateInfo = {
+  state: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error'
+  version?: string // the new version (downloading, ready)
+  percent?: number
+  message?: string // error, in words for a person
+  checkedAt?: number
+}
+
 // Custom APIs for renderer
 const api = {
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
@@ -42,6 +50,17 @@ const api = {
       ipcRenderer.invoke('wiring:write-proxy', folderPath, backendUrl),
     setVercelEnv: (projectId: string, key: string, backendUrl: string) =>
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
+  },
+  // oneroof's own updates (see src/main/updater.ts)
+  updates: {
+    get: () => ipcRenderer.invoke('update:get'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.send('update:install'),
+    onState: (callback: (state: UpdateInfo) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, s: UpdateInfo): void => callback(s)
+      ipcRenderer.on('update:state', listener)
+      return () => ipcRenderer.removeListener('update:state', listener)
+    }
   },
   app: {
     setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme),

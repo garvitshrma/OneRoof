@@ -73,7 +73,7 @@ async function getPass(): Promise<string> {
   const saved = loadPass()
   if (saved) return saved.pass
   const githubToken = getToken()
-  if (!githubToken) throw new ServerSaid('signed-out', 'Sign in to GitHub to get free notes')
+  if (!githubToken) throw new ServerSaid('signed-out', 'Sign in to GitHub first')
   const p = (await post('/v1/pass', { githubToken })) as { pass: string; expiresAt: number }
   if (safeStorage.isEncryptionAvailable()) {
     writeFileSync(passFile(), safeStorage.encryptString(JSON.stringify(p)))
@@ -81,21 +81,29 @@ async function getPass(): Promise<string> {
   return p.pass
 }
 
-// A commit note from the oneroof server. Throws ServerSaid with words for a person.
-export async function serverCommitNote(summary: string): Promise<string> {
-  summary = summary.slice(0, 7000) // the most the server accepts
+// Calls the oneroof server as this person (with their oneroof pass).
+// Throws ServerSaid with the server's code and words for a person.
+export async function serverCall<T>(path: string, body: unknown = {}): Promise<T> {
   let pass = await getPass()
   try {
-    return ((await post('/v1/commit-note', { summary }, pass)) as { note: string }).note
+    return (await post(path, body, pass)) as T
   } catch (err) {
     // An old or broken pass: get a fresh one once and try again
     if (err instanceof ServerSaid && err.code === 'pass-invalid') {
       forgetPass()
       pass = await getPass()
-      return ((await post('/v1/commit-note', { summary }, pass)) as { note: string }).note
+      return (await post(path, body, pass)) as T
     }
     throw err
   }
+}
+
+// A commit note from the oneroof server
+export async function serverCommitNote(summary: string): Promise<string> {
+  // 7000 characters is the most the server accepts
+  return (
+    await serverCall<{ note: string }>('/v1/commit-note', { summary: summary.slice(0, 7000) })
+  ).note
 }
 
 export function hasServer(): boolean {
