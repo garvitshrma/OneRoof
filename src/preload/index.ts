@@ -64,9 +64,10 @@ const api = {
     resize: (folder: string, cols: number, rows: number) =>
       ipcRenderer.send('claude:resize', folder, cols, rows),
     prompt: (folder: string, text: string) => ipcRenderer.invoke('claude:prompt', folder, text),
+    install: () => ipcRenderer.invoke('claude:install'),
     installPage: () => ipcRenderer.invoke('claude:install-page'),
     on: (
-      event: 'data' | 'exit' | 'open' | 'started',
+      event: 'data' | 'exit' | 'open' | 'started' | 'install-progress',
       callback: (payload: unknown) => void
     ): (() => void) => {
       const channel = `claude:${event}`

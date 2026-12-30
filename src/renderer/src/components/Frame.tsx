@@ -9,12 +9,12 @@ import { setClaudeOpen, useClaude } from '../stores/claude'
 import {
   ActivityIcon,
   CanvasIcon,
-  EyeIcon,
+  ClaudeIcon,
   GearIcon,
   PlusIcon,
   ProjectsIcon,
   RedoIcon,
-  SparkIcon,
+  ChatIcon,
   TemplatesIcon,
   UndoIcon
 } from './shellIcons'
@@ -160,32 +160,36 @@ export function TopBar({
         </button>
         <span className="topbar-sep" aria-hidden="true" />
         <button
-          className="bar-btn"
+          className="icon-btn"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => onAddClick(e.currentTarget.getBoundingClientRect())}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
+          aria-label="Add block"
+          data-tip="Add block"
         >
-          <PlusIcon /> Add block
+          <PlusIcon />
         </button>
         <button
-          className={`bar-btn bar-btn--ai${claudeOpen ? ' is-on' : ''}`}
+          className={`icon-btn${claudeOpen ? ' is-on' : ''}`}
           onClick={() => {
             if (!claudeOpen) setOpen(false) // one side panel at a time
             setClaudeOpen(!claudeOpen)
           }}
           aria-pressed={claudeOpen}
-          data-tip="Your Claude Code, with eyes on the preview"
+          aria-label="Claude"
+          data-tip="Claude: your Claude Code, with eyes on the preview"
         >
-          <EyeIcon /> Claude
+          <ClaudeIcon />
         </button>
         <button
-          className={`bar-btn bar-btn--ai${aiOpen ? ' is-on' : ''}`}
+          className={`icon-btn${aiOpen ? ' is-on' : ''}`}
           onClick={() => setOpen(!aiOpen)}
           aria-pressed={aiOpen}
-          data-tip="Ctrl+K"
+          aria-label="AI chat"
+          data-tip="AI chat (Ctrl+K)"
         >
-          <SparkIcon /> AI
+          <ChatIcon />
         </button>
       </div>
     </header>

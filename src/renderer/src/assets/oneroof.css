@@ -3557,3 +3557,26 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
   max-height: none;
 }
 
+.claude-installing {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.claude-installing small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  word-break: break-word;
+}
+/* Top bar icon buttons that open a panel (Claude, AI chat): show when it's open */
+.icon-btn.is-on {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  color: var(--blue-hi);
+}
+.icon-btn.is-on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 24%, transparent);
+  color: var(--blue-hi);
+}

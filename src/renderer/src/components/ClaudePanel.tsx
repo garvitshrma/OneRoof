@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { setClaudeOpen } from '../stores/claude'
+import { confirmDialog } from './confirm'
 import { useTheme } from '../theme'
 
 // The Claude panel: the person's own Claude Code, in their project folder,
@@ -32,7 +33,11 @@ const STARTERS = [
 // The same folder, however it's written (Windows ignores case and slash direction)
 const sameFolder = (a: unknown, b: string | null): boolean => {
   if (typeof a !== 'string' || !b) return false
-  const n = (p: string): string => p.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+  const n = (p: string): string =>
+    p
+      .replace(/[\\/]+/g, '/')
+      .replace(/\/$/, '')
+      .toLowerCase()
   return n(a) === n(b)
 }
 const folderOf = (payload: unknown): unknown =>
@@ -80,6 +85,10 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
   const [ended, setEnded] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  // One-click install: null (not started), the installer's latest line, or done
+  const [install, setInstall] = useState<{ busy: boolean; line: string; error?: string } | null>(
+    null
+  )
   const box = useRef<HTMLTextAreaElement>(null)
   const lastKey = useRef(0)
   const quiet = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -288,18 +297,56 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
       {status && !status.found ? (
         <div className="claude-empty">
           <p>
-            <strong>Claude Code isn&apos;t on this computer yet.</strong> Install it once and sign
-            in with your Claude account; then it works here, with eyes on your preview.
+            <strong>Claude Code isn&apos;t on this computer yet.</strong> oneroof can install it for
+            you with Anthropic&apos;s official installer. Then sign in once with your Claude account
+            (Pro or Max) and it works here, with eyes on your preview.
           </p>
+          {install?.busy && (
+            <div className="claude-installing" role="status">
+              <span className="claude-dot is-busy" />
+              <span>Installing Claude Code… {install.line && <small>{install.line}</small>}</span>
+            </div>
+          )}
+          {install?.error && <div className="message message--error">{install.error}</div>}
           <div className="claude-starters">
             <button
               className="btn btn--primary"
-              onClick={() => window.oneroof.claude.installPage()}
+              disabled={install?.busy}
+              onClick={async () => {
+                // Ask first: nothing is installed without a yes
+                const yes = await confirmDialog({
+                  title: 'Install Claude Code?',
+                  body: "oneroof will run Anthropic's official installer from claude.ai. It installs Claude Code for your Windows user only (no administrator rights) and takes a minute or two. Afterwards you sign in once with your Claude account (Pro or Max).",
+                  confirmLabel: 'Install',
+                  cancelLabel: 'Not now'
+                })
+                if (!yes) return
+                setInstall({ busy: true, line: '' })
+                const off = window.oneroof.claude.on('install-progress', (l) =>
+                  setInstall((x) => (x ? { ...x, line: String(l) } : x))
+                )
+                try {
+                  const r = await window.oneroof.claude.install()
+                  setInstall(r.ok ? null : { busy: false, line: '', error: r.error })
+                  if (r.ok) refresh() // found now: the panel starts Claude by itself
+                } catch (err) {
+                  setInstall({
+                    busy: false,
+                    line: '',
+                    error: err instanceof Error ? err.message : 'The installer did not run'
+                  })
+                } finally {
+                  off()
+                }
+              }}
             >
-              How to install
+              {install?.busy ? 'Installing…' : 'Install Claude Code'}
             </button>
-            <button className="btn btn--secondary" onClick={refresh}>
+            <button className="btn btn--secondary" disabled={install?.busy} onClick={refresh}>
               Check again
+            </button>
+            <button className="btn-link" onClick={() => window.oneroof.claude.installPage()}>
+              Install it myself
             </button>
           </div>
         </div>

@@ -266,10 +266,11 @@ declare global {
         write: (folder: string, data: string) => void
         resize: (folder: string, cols: number, rows: number) => void
         prompt: (folder: string, text: string) => Promise<void>
+        install: () => Promise<{ ok: boolean; error?: string }>
         installPage: () => Promise<void>
         // data: { folder, data }; exit: { folder, code }; started and open: { folder }
         on: (
-          event: 'data' | 'exit' | 'open' | 'started',
+          event: 'data' | 'exit' | 'open' | 'started' | 'install-progress',
           callback: (payload: unknown) => void
         ) => () => void
       }

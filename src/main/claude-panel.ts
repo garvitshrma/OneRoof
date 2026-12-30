@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { spawn } from 'child_process'
 import { readFileSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import * as pty from 'node-pty'
@@ -119,7 +120,13 @@ function makeRoom(keep: string): void {
   }
 }
 
-function spawnClaude(dir: string, cols: number, rows: number, prompt?: string, resume = false): void {
+function spawnClaude(
+  dir: string,
+  cols: number,
+  rows: number,
+  prompt?: string,
+  resume = false
+): void {
   const r = findClaude()
   if (!r) throw new Error("Claude Code isn't on this computer yet")
   turnOnMcp() // the eyes need oneroof's MCP server running (it stays on this computer)
@@ -232,6 +239,63 @@ export function askClaude(folder: string, request: string): void {
   startClaude(folder, 100, 30, prompt)
 }
 
+// One click to install Claude Code: Anthropic's own installer, exactly as its
+// docs give it (no administrator rights needed). It puts claude in
+// ~/.local/bin, where findClaude looks.
+let installing: Promise<{ ok: boolean; error?: string }> | null = null
+
+function installClaude(): Promise<{ ok: boolean; error?: string }> {
+  if (installing) return installing
+  const win = process.platform === 'win32'
+  const [cmd, args] = win
+    ? [
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          'irm https://claude.ai/install.ps1 | iex'
+        ]
+      ]
+    : ['/bin/bash', ['-c', 'curl -fsSL https://claude.ai/install.sh | bash']]
+  installing = new Promise((done) => {
+    const lines: string[] = []
+    const child = spawn(cmd, args, { windowsHide: true, env: process.env })
+    const onOut = (d: Buffer): void => {
+      for (const line of String(d).split(/\r?\n/)) {
+        // eslint-disable-next-line no-control-regex -- terminal colour codes start with ESC
+        const l = line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim()
+        if (!l) continue
+        lines.push(l)
+        send('claude:install-progress', l.slice(0, 200))
+      }
+    }
+    child.stdout?.on('data', onOut)
+    child.stderr?.on('data', onOut)
+    const timer = setTimeout(() => child.kill(), 6 * 60 * 1000)
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      done({ ok: false, error: e.message })
+    })
+    child.on('close', () => {
+      clearTimeout(timer)
+      if (findClaude()) done({ ok: true })
+      else {
+        const last = lines.slice(-2).join(' ')
+        done({
+          ok: false,
+          error: `The installer finished, but oneroof can't find Claude Code yet.${last ? ` It said: ${last}` : ''}`
+        })
+      }
+    })
+  }).finally(() => {
+    installing = null
+  }) as Promise<{ ok: boolean; error?: string }>
+  return installing
+}
+
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 export function registerClaudePanelIpc(): void {
@@ -272,6 +336,7 @@ export function registerClaudePanelIpc(): void {
   ipcMain.handle('claude:prompt', (_e, folder: unknown, text: unknown) => {
     if (typeof text === 'string' && text.trim()) writePrompt(str(folder), text.slice(0, 4000))
   })
+  ipcMain.handle('claude:install', () => installClaude())
   ipcMain.handle('claude:install-page', () =>
     shell.openExternal('https://docs.claude.com/en/docs/claude-code/setup')
   )
