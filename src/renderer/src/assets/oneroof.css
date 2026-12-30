@@ -1653,6 +1653,13 @@ body {
 .setup-heads-up { margin: 12px 0 0; padding: 9px 12px; border-radius: 12px; background: rgba(255, 216, 138, 0.08); color: #f3d79a; font-size: 12.5px; font-weight: 600; line-height: 1.45; }
 .setup-foot { display: flex; align-items: center; gap: 16px; margin-top: 6px; }
 .setup-foot-note { flex: 1; font-size: 12.5px; font-weight: 600; color: var(--ink-faint); }
+/* The button keeps its own size; the note takes the rest of the row */
+.setup-foot .setup-go { width: auto; flex: none; padding: 10px 26px; white-space: nowrap; }
+.setup-foot-note { min-width: 0; line-height: 1.45; }
+@media (max-width: 560px) {
+  .setup-foot { flex-wrap: wrap; }
+  .setup-foot .setup-go { width: 100%; }
+}
 .btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 
 /* ═══════════ Put it online ═══════════ */
