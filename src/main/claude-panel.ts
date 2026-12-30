@@ -234,7 +234,16 @@ function writePrompt(folder: string, text: string): void {
 
 // Point and change, sent to Claude: start it if needed, then ask
 export function askClaude(folder: string, request: string): void {
-  const prompt = `I circled something in oneroof's live preview and said: "${request}". Use get_selection to see what I circled, make the change, then check it with look_at_preview.`
+  sendToClaude(
+    folder,
+    `I circled something in oneroof's live preview and said: "${request}". Use get_selection to see what I circled, make the change, then check it with look_at_preview.`
+  )
+}
+
+// Any request for a project's Claude: show the panel, start Claude if needed, ask
+export function sendToClaude(folder: string, prompt: string): void {
+  if (!findClaude())
+    throw new Error("Claude Code isn't installed yet. Open the Claude panel to install it")
   send('claude:open', { folder: resolve(folder) }) // the main window shows the panel
   startClaude(folder, 100, 30, prompt)
 }

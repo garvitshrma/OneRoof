@@ -2,6 +2,7 @@ import { app, ipcMain } from 'electron'
 import fs from 'fs'
 import { join, resolve } from 'path'
 import git from 'isomorphic-git'
+import { gitFs, sameExceptLineEndings } from './git-fs'
 import gitHttp from 'isomorphic-git/http/node'
 import { Agent } from 'https'
 import { getToken } from './github'
@@ -139,12 +140,43 @@ async function getOrCreateRepo(
 
 // --- Step 2 helper: make sure secrets and node_modules never get pushed ---
 
+// .env, .env.local, backend/.env.production… but not .env.example and friends
+const isKeyFile = (path: string): boolean => {
+  const name = path.split('/').pop() ?? ''
+  return /^\.env(\..+)?$/i.test(name) && !/\.(example|sample|template|dist|defaults?)$/i.test(name)
+}
+
+// Git only reads .gitignore as UTF-8. One saved from PowerShell (echo > .gitignore)
+// is UTF-16, so Git ignores none of it (and keys in .env end up on GitHub).
+// Read it whatever it is and write it back as plain UTF-8.
+function readGitignore(file: string): { text: string; fixed: boolean } {
+  if (!fs.existsSync(file)) return { text: '', fixed: false }
+  const buf = fs.readFileSync(file)
+  const utf16 =
+    buf.includes(0) || (buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)
+  const bom = buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf
+  if (!utf16 && !bom) return { text: buf.toString('utf8'), fixed: false }
+  // UTF-16 of plain text is each letter and a zero byte: drop the zeros and the
+  // byte-order marks (this also mends a file that's half UTF-16, half UTF-8)
+  const bytes = Buffer.from(buf.filter((b) => b !== 0))
+  const text = bytes
+    .toString('utf8')
+    .replace(/^(\uFFFD|\uFEFF|ÿþ|þÿ)+/u, '')
+    .replace(/[\uFFFD\uFEFF]/gu, '')
+  return { text, fixed: true }
+}
+
 function ensureGitignore(dir: string): void {
   const file = join(dir, '.gitignore')
-  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  const read = readGitignore(file)
+  // A mended file keeps the person's own line endings style simple: LF
+  const existing = read.fixed ? read.text.replace(/\r\n/g, '\n') : read.text
   const lines = new Set(existing.split(/\r?\n/).map((l) => l.trim().replace(/\/$/, '')))
   const missing = MUST_IGNORE.filter((entry) => !lines.has(entry.replace(/\/$/, '')))
-  if (missing.length === 0) return
+  if (missing.length === 0) {
+    if (read.fixed) fs.writeFileSync(file, existing)
+    return
+  }
   const prefix = existing && !existing.endsWith('\n') ? '\n' : ''
   const header = existing ? '\n# Added by oneroof\n' : '# Added by oneroof\n'
   fs.writeFileSync(file, existing + prefix + header + missing.join('\n') + '\n')
@@ -177,7 +209,7 @@ async function bringInGithubChanges(
   })
   try {
     await git.fetch({
-      fs,
+      fs: gitFs(dir),
       http,
       dir,
       remote: 'origin',
@@ -198,19 +230,20 @@ async function bringInGithubChanges(
   }
   let theirs: string
   try {
-    theirs = await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${branch}` })
+    theirs = await git.resolveRef({ fs: gitFs(dir), dir, ref: `refs/remotes/origin/${branch}` })
   } catch {
     return 0
   }
-  const ours = await git.resolveRef({ fs, dir, ref: branch })
+  const ours = await git.resolveRef({ fs: gitFs(dir), dir, ref: branch })
   if (ours === theirs) return 0
   // This folder is simply ahead of GitHub: a plain push
-  if (await git.isDescendent({ fs, dir, oid: ours, ancestor: theirs, depth: -1 })) return 0
+  if (await git.isDescendent({ fs: gitFs(dir), dir, oid: ours, ancestor: theirs, depth: -1 }))
+    return 0
 
   report('Bringing in changes made on GitHub…')
   const changed = await git
     .walk({
-      fs,
+      fs: gitFs(dir),
       dir,
       trees: [git.TREE({ ref: ours }), git.TREE({ ref: theirs })],
       map: async (path, [a, b]) => {
@@ -223,7 +256,7 @@ async function bringInGithubChanges(
     .catch(() => 0)
   try {
     await git.merge({
-      fs,
+      fs: gitFs(dir),
       dir,
       ours: branch,
       theirs: `remotes/origin/${branch}`,
@@ -243,7 +276,7 @@ async function bringInGithubChanges(
     throw err
   }
   // Put GitHub's changes into the folder too, so the files match what's saved
-  await git.checkout({ fs, dir, ref: branch })
+  await git.checkout({ fs: gitFs(dir), dir, ref: branch })
   return changed
 }
 
@@ -276,7 +309,7 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   const isRepo = fs.existsSync(join(dir, '.git'))
   let originUrl: string | null = null
   if (isRepo) {
-    const remotes = await git.listRemotes({ fs, dir })
+    const remotes = await git.listRemotes({ fs: gitFs(dir), dir })
     originUrl = remotes.find((r) => r.remote === 'origin')?.url ?? null
     const expected = `https://github.com/${owner}/${req.repoName}`
     if (originUrl && normalizeUrl(originUrl) !== normalizeUrl(expected)) {
@@ -288,15 +321,26 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   const repo = await getOrCreateRepo(token, owner, req, originUrl)
 
   report('Preparing your folder…')
-  if (!isRepo) await git.init({ fs, dir, defaultBranch: 'main' })
+  if (!isRepo) await git.init({ fs: gitFs(dir), dir, defaultBranch: 'main' })
   ensureGitignore(dir)
 
   report('Collecting your files…')
-  const matrix = await git.statusMatrix({ fs, dir })
+  const matrix = await git.statusMatrix({ fs: gitFs(dir), dir })
   const toAdd: string[] = []
   const toRemove: string[] = []
   const changes: Change[] = []
+  const untracked: string[] = [] // key files taken out of GitHub
   for (const [filepath, head, workdir, stage] of matrix) {
+    // Key files never go to GitHub. One that's there already is taken out of
+    // the repo (it stays on this computer); a new one is never added.
+    if (isKeyFile(filepath)) {
+      if (head === 1) {
+        toRemove.push(filepath)
+        untracked.push(filepath)
+        changes.push({ path: filepath, kind: 'removed' })
+      }
+      continue
+    }
     if (head === 1 && workdir === 1 && stage === 1) continue // unchanged
     if (workdir === 0) toRemove.push(filepath)
     else toAdd.push(filepath)
@@ -305,12 +349,30 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
       kind: workdir === 0 ? 'removed' : head === 0 ? 'added' : 'changed'
     })
   }
-  if (toAdd.length) await git.add({ fs, dir, filepath: toAdd, parallel: true })
-  for (const filepath of toRemove) await git.remove({ fs, dir, filepath })
+  // Changed only in line endings (from before oneroof read them like Git does):
+  // not a change worth describing
+  const lineEndingsOnly = new Set<string>()
+  const headOid = await git.resolveRef({ fs: gitFs(dir), dir, ref: 'HEAD' }).catch(() => null)
+  if (headOid) {
+    for (const c of changes) {
+      if (c.kind !== 'changed') continue
+      try {
+        const { blob } = await git.readBlob({ fs, dir, oid: headOid, filepath: c.path })
+        if (sameExceptLineEndings(blob, fs.readFileSync(join(dir, c.path))))
+          lineEndingsOnly.add(c.path)
+      } catch {
+        /* can't compare: treat it as a real change */
+      }
+    }
+  }
+  if (toAdd.length) await git.add({ fs: gitFs(dir), dir, filepath: toAdd, parallel: true })
+  // Out of the repo only: git.remove never deletes the file on this computer
+  for (const filepath of toRemove) await git.remove({ fs: gitFs(dir), dir, filepath })
   const filesChanged = toAdd.length + toRemove.length
+  const realChanges = changes.filter((c) => !lineEndingsOnly.has(c.path))
 
   const hasCommits = await git
-    .resolveRef({ fs, dir, ref: 'HEAD' })
+    .resolveRef({ fs: gitFs(dir), dir, ref: 'HEAD' })
     .then(() => true)
     .catch(() => false)
 
@@ -326,29 +388,41 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
     // oneroof gets credit only for notes it wrote (a typed note is the person's alone)
     let byOneroof = !message || req.noteByOneroof === true
     if (!message && !hasCommits) message = 'First version, saved with oneroof'
+    if (!message && realChanges.length === 0) {
+      message = 'Use the usual line endings (no code changes)'
+      byOneroof = true
+    }
+    if (!message && untracked.length && realChanges.every((c) => untracked.includes(c.path))) {
+      message = `Take ${untracked.join(', ')} out of GitHub (keys stay on this computer only)`
+      byOneroof = true
+    }
     if (!message) {
       report('Writing a note about what changed…')
-      const written = await writeCommitMessage(dir, changes)
+      const written = await writeCommitMessage(dir, realChanges)
       message = written.message
       messageNote = written.why
       byOneroof = true
     }
     if (byOneroof) message = withCredit(message)
+    if (untracked.length) {
+      const warn = `${untracked.join(', ')} ${untracked.length === 1 ? 'was' : 'were'} on GitHub, so oneroof took ${untracked.length === 1 ? 'it' : 'them'} out (still on your computer). Keys in old commits stay readable: change them at their service.`
+      messageNote = messageNote ? `${messageNote} ${warn}` : warn
+    }
     report(`Saving ${filesChanged} file${filesChanged === 1 ? '' : 's'}…`)
-    await git.commit({ fs, dir, message, author })
+    await git.commit({ fs: gitFs(dir), dir, message, author })
   } else if (!hasCommits) {
     throw new Error('This folder is empty, so there is nothing to push yet')
   }
 
-  if (!originUrl) await git.addRemote({ fs, dir, remote: 'origin', url: repo.cloneUrl })
+  if (!originUrl) await git.addRemote({ fs: gitFs(dir), dir, remote: 'origin', url: repo.cloneUrl })
 
-  const branch = (await git.currentBranch({ fs, dir })) || 'main'
+  const branch = (await git.currentBranch({ fs: gitFs(dir), dir })) || 'main'
   // Changes made on GitHub since the last save come in first
   if (originUrl) await bringInGithubChanges(dir, branch, token, author, report)
   report('Uploading to GitHub…')
   let lastPercent = -1
   const result = await git.push({
-    fs,
+    fs: gitFs(dir),
     http,
     dir,
     remote: 'origin',
@@ -365,7 +439,7 @@ async function pushToGithub(req: PushRequest, report: Report): Promise<PushResul
   })
   if (!result.ok) throw new Error(result.error || 'GitHub rejected the upload')
 
-  const commitSha = await git.resolveRef({ fs, dir, ref: branch })
+  const commitSha = await git.resolveRef({ fs: gitFs(dir), dir, ref: branch })
   return {
     repoUrl: repo.htmlUrl,
     fullName: repo.fullName,

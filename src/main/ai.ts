@@ -3,6 +3,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { writeJsonAtomic } from './storage'
 
+
 // The AI "brain", behind one small interface (the adapter pattern). Today it
 // speaks the OpenAI chat format, which Groq, OpenAI, OpenRouter and many others
 // share. Later adapters (Sign in with ChatGPT, Anthropic) plug in here.

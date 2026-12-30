@@ -185,7 +185,7 @@ export const vercelDeploy = defineCommand({
   describe: (i) => `Deploy to Vercel (${i.blockId})`,
   run: async (i, ctx) => {
     const v = block(ctx, i.blockId, 'vercel')
-    const data = v.data as { projectName?: string }
+    const data = v.data as { projectName?: string; rootDir?: string }
     const gh = upstream(ctx, v.id, 'github')
     const repoFullName = (gh?.node.data as { repoFullName?: string } | undefined)?.repoFullName
     if (!gh) throw new Error('Connect a GitHub block to this Vercel block first')
@@ -202,6 +202,7 @@ export const vercelDeploy = defineCommand({
         projectName: data.projectName!,
         repoFullName,
         folder,
+        rootDirectory: data.rootDir || undefined,
         ...commit
       })
     )

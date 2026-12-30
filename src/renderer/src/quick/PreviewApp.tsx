@@ -247,6 +247,14 @@ export default function PreviewPane({
             </button>
             <button
               className="qpv-icon"
+              onClick={() => act('back')}
+              aria-label="Go back"
+              title="Back to the page before"
+            >
+              <Icon d="M8.5 3.5 5 7l3.5 3.5" />
+            </button>
+            <button
+              className="qpv-icon"
               onClick={() => act('reload')}
               aria-label="Reload"
               title="Reload"
@@ -297,6 +305,12 @@ export default function PreviewPane({
         )}
       </header>
 
+      {s?.backend && <BackendLine b={s.backend} onInstallPython={() => act('install-python')} />}
+      {live && s?.diagnosis && (
+        <div className="qpv-doctor-strip">
+          <Doctor d={s.diagnosis} onRetry={() => act('restart')} compact />
+        </div>
+      )}
       <div className={`qpv-area${live ? ' is-live' : ''}`} ref={area}>
         {!live && (
           <div className="qpv-body">
@@ -325,10 +339,16 @@ export default function PreviewPane({
                 <h2>
                   {s.status === 'error' ? 'The project didn’t start' : 'The project is stopped'}
                 </h2>
-                {s.error && <p>{s.error}</p>}
-                <button className="btn btn--primary" onClick={() => act('restart')}>
-                  {s.status === 'error' ? 'Try again' : 'Start it'}
-                </button>
+                {s.diagnosis ? (
+                  <Doctor d={s.diagnosis} onRetry={() => act('restart')} />
+                ) : (
+                  <>
+                    {s.error && <p>{s.error}</p>}
+                    <button className="btn btn--primary" onClick={() => act('restart')}>
+                      {s.status === 'error' ? 'Try again' : 'Start it'}
+                    </button>
+                  </>
+                )}
               </div>
             )}
             {s && s.log.length > 0 && (
@@ -342,6 +362,126 @@ export default function PreviewPane({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+type Diagnosis = NonNullable<
+  NonNullable<Awaited<ReturnType<typeof window.oneroof.preview.get>>>['diagnosis']
+>
+
+// The preview doctor: what went wrong in plain words, and a Fix button
+function Doctor({
+  d,
+  onRetry,
+  compact = false
+}: {
+  d: Diagnosis
+  onRetry: () => void
+  compact?: boolean
+}): React.JSX.Element {
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const askKey = d.fix?.kind === 'ask-key'
+  async function fix(): Promise<void> {
+    setBusy(true)
+    setNote(null)
+    try {
+      const r = await window.oneroof.preview.fix(askKey ? value : undefined)
+      setNote({ ok: r.ok, text: r.message })
+      if (r.ok) setValue('')
+    } catch {
+      setNote({ ok: false, text: 'That did not work. Try again.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`qpv-doctor${compact ? ' is-compact' : ''}`}>
+      <div className="qpv-doctor-text">
+        <strong>{d.title}</strong>
+        {!compact && <p>{d.explain}</p>}
+        {d.where && !compact && <small>In {d.where}</small>}
+      </div>
+      {askKey && (
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={`Paste the value of ${d.fix?.name ?? 'the key'}`}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      )}
+      <div className="qpv-doctor-actions">
+        {d.fix && (
+          <button
+            className="btn btn--primary"
+            disabled={busy || (askKey && !value.trim())}
+            onClick={() => void fix()}
+            title={compact ? d.explain : undefined}
+          >
+            {busy ? 'Working…' : (d.fixLabel ?? 'Fix it')}
+          </button>
+        )}
+        {!compact && (
+          <button className="btn btn--secondary" disabled={busy} onClick={onRetry}>
+            Try again
+          </button>
+        )}
+      </div>
+      {note && <p className={note.ok ? 'qpv-doctor-ok' : 'qpv-doctor-err'}>{note.text}</p>}
+    </div>
+  )
+}
+
+type Backend = NonNullable<
+  NonNullable<Awaited<ReturnType<typeof window.oneroof.preview.get>>>['backend']
+>
+
+const BACKEND_LABEL: Record<Backend['status'], string> = {
+  idle: 'waiting',
+  'needs-python': 'needs Python',
+  'needs-node': 'needs Node.js',
+  installing: 'installing',
+  starting: 'starting',
+  running: 'running',
+  error: "didn't start",
+  stopped: 'stopped'
+}
+
+// The backend's status, one line under the bar
+function BackendLine({
+  b,
+  onInstallPython
+}: {
+  b: Backend
+  onInstallPython: () => void
+}): React.JSX.Element {
+  const busy = b.status === 'installing' || b.status === 'starting'
+  return (
+    <div className={`qpv-backend is-${b.status}`}>
+      <i aria-hidden="true" />
+      <span className="qpv-backend-text">
+        <strong>
+          {b.framework} backend{b.folder !== '.' ? ` (${b.folder})` : ''}
+        </strong>{' '}
+        {b.status === 'running' && b.url
+          ? `running at ${b.url.replace(/^https?:\/\//, '')}`
+          : busy && b.note
+            ? b.note
+            : (b.error ?? BACKEND_LABEL[b.status])}
+      </span>
+      {b.status === 'needs-python' && (
+        <button
+          className="btn btn--primary"
+          onClick={onInstallPython}
+          title="Installs Python 3.12 for your Windows user only, with winget"
+        >
+          Install Python
+        </button>
+      )}
     </div>
   )
 }

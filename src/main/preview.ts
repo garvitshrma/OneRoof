@@ -13,11 +13,17 @@ import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { createReadStream, existsSync, readFileSync, statSync, watch, type FSWatcher } from 'fs'
 import { createServer, get as httpGet, type Server, type ServerResponse } from 'http'
 import { createServer as netServer } from 'net'
-import { basename, extname, join, normalize, resolve, sep } from 'path'
+import { basename, extname, join, normalize, relative, resolve, sep } from 'path'
 import { isPickedFolder } from './folders'
 import { sourceLabelsConfig, sourceLabelsFailed } from './source-labels'
+import { findBackend, findWebsite } from './scan'
+import { BackendRun, pickPort, preferredPort, type BackendView } from './backend-run'
+import { installPython } from './python-runtime'
+import { detectFrontend } from './wiring'
 import { envFor, findNode, installNode, type NodeRuntime } from './runtime'
-import { askClaude } from './claude-panel'
+import { askClaude, sendToClaude } from './claude-panel'
+import { diagnosePreview, type PreviewDiagnosis } from './preview-rules'
+import { setSecret } from './secrets'
 import { mainWindowRef } from './quick'
 import { writeJsonAtomic } from './storage'
 
@@ -48,6 +54,8 @@ export type PreviewState = {
   errors: string[] // recent error lines (terminal and page)
   log: string[] // the last lines of output
   node: { source: 'system' | 'oneroof'; version?: string } | null
+  diagnosis: PreviewDiagnosis | null // what went wrong in plain words, and a fix
+  backend: BackendView | null // the project's backend, running next to the site
 }
 
 const MAX_LOG = 200
@@ -61,8 +69,15 @@ class Run {
   watcher: FSWatcher | null = null
   clients = new Set<ServerResponse>()
   stopped = false
+  // Where the site itself lives: the project folder, or its website folder
+  // (like bitefy-frontend) when the website has a folder of its own
+  appDir: string
+  // The backend (Django, Flask, FastAPI, a Node server), when the project has one
+  backend: BackendRun | null = null
+  backendUrl: string | null = null
 
   constructor(folder: string) {
+    this.appDir = folder
     this.state = {
       folder,
       name: basename(folder),
@@ -73,7 +88,9 @@ class Run {
       error: null,
       errors: [],
       log: [],
-      node: null
+      node: null,
+      diagnosis: null,
+      backend: null
     }
   }
 
@@ -90,6 +107,8 @@ class Run {
       if (this.state.log.length > MAX_LOG) this.state.log.shift()
       if (ERROR_LINE.test(l) && !NOISE.test(l)) this.error(l.trim())
     }
+    // Look again when something went wrong or came right
+    if (WORTH_A_LOOK.test(clean)) this.diagnose()
     publishSoon()
   }
 
@@ -98,20 +117,38 @@ class Run {
     if (e[e.length - 1] === l) return
     e.push(l.slice(0, 500))
     if (e.length > 20) e.shift()
+    if (l.startsWith('Page: ')) this.diagnose()
+  }
+
+  // The preview doctor: the output plus the page's own errors
+  diagnose(): void {
+    const page = this.state.errors.filter((e) => e.startsWith('Page: '))
+    this.state.diagnosis = diagnosePreview([...this.state.log, ...page.slice(-3)], this.appDir)
   }
 
   async start(): Promise<void> {
     this.stopped = false
+    // Each start is read on its own: old errors must not come back
+    this.state.log = []
     this.set({
       status: 'starting',
       url: null,
       error: null,
       errors: [],
+      diagnosis: null,
       note: 'Looking at the project…'
     })
     const plan = planFor(this.state.folder)
-    if ('error' in plan) return this.set({ status: 'error', error: plan.error, note: null })
+    await this.startBackend(plan)
+    if ('error' in plan) {
+      // Only a backend (Django templates, Flask pages, an API): show it instead
+      if (this.backend) return this.showBackendAsSite()
+      return this.set({ status: 'error', error: plan.error, note: null })
+    }
+    this.appDir = plan.dir
     this.set({ mode: plan.mode })
+    if (plan.dir !== this.state.folder)
+      this.line(`The website is in ${basename(plan.dir)}/, so it runs from there.`)
     if (plan.mode === 'static') return this.startStatic(plan.root)
 
     const node = findNode()
@@ -126,8 +163,70 @@ class Run {
     await this.startNode(node, plan.mode)
   }
 
-  async startNode(node: NodeRuntime, mode: 'dev' | 'start'): Promise<void> {
+  // The backend starts next to the website; the website is told where it is
+  async startBackend(plan: Plan): Promise<void> {
+    this.backend?.stop()
+    this.backend = null
+    this.backendUrl = null
     const folder = this.state.folder
+    const siteDir = 'error' in plan ? null : relative(folder, plan.dir).split(sep).join('/')
+    const info = findBackend(folder, siteDir)
+    if (!info) {
+      this.state.backend = null
+      return
+    }
+    const b = new BackendRun(
+      join(folder, info.rootDir),
+      folder,
+      info,
+      () => {
+        if (this.backend !== b) return
+        this.state.backend = { ...b.view }
+        if (b.view.status === 'error') this.diagnose()
+        publishSoon()
+      },
+      (text) => {
+        if (this.backend !== b) return
+        // Its lines go in the same output, marked, so the doctor reads them too
+        this.line(
+          text
+            .split(/\r?\n/)
+            .filter((l) => l.trim())
+            .map((l) => `backend │ ${l}`)
+            .join('\n')
+        )
+      }
+    )
+    this.backend = b
+    this.state.backend = { ...b.view }
+    const port = await pickPort(preferredPort(info))
+    this.backendUrl = `http://127.0.0.1:${port}`
+    this.line(
+      `The ${info.framework} backend in ${info.rootDir || 'the project folder'} runs at ${this.backendUrl}.`
+    )
+    void b.start(port)
+  }
+
+  // A project that is only a backend: its pages are the preview
+  async showBackendAsSite(): Promise<void> {
+    const b = this.backend
+    if (!b) return
+    this.set({ mode: 'start', note: `Starting the ${b.info.framework} backend…` })
+    const until = Date.now() + 10 * 60_000 // installing packages can take a while
+    while (Date.now() < until && !this.stopped && this.backend === b) {
+      const v = b.view
+      if (v.status === 'running' && v.url) return this.ready(v.url)
+      if (['error', 'needs-python', 'needs-node', 'stopped'].includes(v.status)) {
+        this.diagnose()
+        return this.set({ status: 'error', note: null, error: v.error ?? 'The backend stopped.' })
+      }
+      if (v.note && v.note !== this.state.note) this.set({ note: v.note })
+      await sleep(500)
+    }
+  }
+
+  async startNode(node: NodeRuntime, mode: 'dev' | 'start'): Promise<void> {
+    const folder = this.appDir
     // First run: the packages it needs
     if (!existsSync(join(folder, 'node_modules'))) {
       this.set({
@@ -166,6 +265,7 @@ class Run {
       {
         cwd: folder,
         env: envFor(node, {
+          ...this.backendEnv(folder),
           PORT: String(port),
           HOST: '127.0.0.1', // read by many servers (Create React App, Nuxt, Astro…)
           BROWSER: 'none',
@@ -189,6 +289,9 @@ class Run {
     child.stderr?.on('data', onOut)
     child.on('error', (err) => this.set({ status: 'error', note: null, error: err.message }))
     child.on('close', async (code) => {
+      // An old run that was stopped on purpose (say, to install a package):
+      // its ending is not this run failing
+      if (this.child !== child) return
       this.child = null
       if (this.stopped) return
       // Already running elsewhere (say, your own npm run dev)? Show that one
@@ -246,7 +349,7 @@ class Run {
   npm(node: NodeRuntime, args: string[]): Promise<boolean> {
     return new Promise((done) => {
       const child = spawn(node.node, [node.npmCli, ...args], {
-        cwd: this.state.folder,
+        cwd: this.appDir,
         env: envFor(node),
         windowsHide: true
       })
@@ -317,12 +420,34 @@ class Run {
     this.ready(`http://localhost:${port}`)
   }
 
+  // Where the backend is, under the name the website's framework reads
+  // (VITE_API_URL, REACT_APP_API_URL, NEXT_PUBLIC_API_URL…), unless the
+  // project's own .env already says
+  backendEnv(siteDir: string): Record<string, string> {
+    if (!this.backendUrl) return {}
+    const env: Record<string, string> = { ONEROOF_BACKEND_URL: this.backendUrl }
+    const key = detectFrontend(siteDir).envKey
+    if (key) {
+      let own = ''
+      for (const f of ['.env', '.env.local', '.env.development', '.env.development.local']) {
+        try {
+          own += readFileSync(join(siteDir, f), 'utf8')
+        } catch {
+          /* no such file */
+        }
+      }
+      if (!new RegExp(`^\\s*${key}\\s*=`, 'm').test(own)) env[key] = this.backendUrl
+    }
+    return env
+  }
+
   lastError(): string | null {
     return this.state.errors[this.state.errors.length - 1] ?? null
   }
 
   stop(wait = false): void {
     this.stopped = true
+    this.backend?.stop(wait)
     if (this.child?.pid) killTree(this.child.pid, wait)
     this.child = null
     for (const c of this.clients) c.end()
@@ -342,6 +467,8 @@ const stripAnsi = (s: string): string =>
   s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
 const ERROR_LINE =
   /\b(error|failed|cannot find|not found|unexpected token|exception|ERR!|ERR_[A-Z_]+)\b/i
+const WORTH_A_LOOK =
+  /error|failed|cannot|can't|not found|not recognized|in use|ERESOLVE|hmr update|page reload|ready in|compiled/i
 const NOISE = /\b0 errors?\b|no errors|deprecated|warn(ing)?\b/i
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -457,9 +584,24 @@ function readScript(folder: string, mode: 'dev' | 'start'): string {
   }
 }
 
-type Plan = { mode: 'dev' | 'start' } | { mode: 'static'; root: string } | { error: string }
+type Plan =
+  | { mode: 'dev' | 'start'; dir: string }
+  | { mode: 'static'; root: string; dir: string }
+  | { error: string }
 
+// How to run a project: from its top, or else from its website's own folder
 export function planFor(folder: string): Plan {
+  const top = planAt(folder)
+  if (!('error' in top) || top.error.startsWith('This is a')) return top
+  const site = findWebsite(folder)
+  if (site?.rootDir) {
+    const inner = planAt(join(folder, site.rootDir))
+    if (!('error' in inner)) return inner
+  }
+  return top
+}
+
+function planAt(folder: string): Plan {
   let pkg: {
     scripts?: Record<string, string>
     dependencies?: Record<string, string>
@@ -478,16 +620,16 @@ export function planFor(folder: string): Plan {
       error: `This is a ${app === 'electron' ? 'desktop (Electron)' : app.includes('tauri') ? 'desktop (Tauri)' : 'phone'} app, so it runs in its own window, not in a browser preview.`
     }
   }
-  if (pkg?.scripts?.dev) return { mode: 'dev' }
-  if (pkg?.scripts?.start) return { mode: 'start' }
-  if (existsSync(join(folder, 'index.html'))) return { mode: 'static', root: folder }
+  if (pkg?.scripts?.dev) return { mode: 'dev', dir: folder }
+  if (pkg?.scripts?.start) return { mode: 'start', dir: folder }
+  if (existsSync(join(folder, 'index.html'))) return { mode: 'static', root: folder, dir: folder }
   for (const sub of ['public', 'dist', 'site', 'docs']) {
     if (existsSync(join(folder, sub, 'index.html')))
-      return { mode: 'static', root: join(folder, sub) }
+      return { mode: 'static', root: join(folder, sub), dir: folder }
   }
   return {
     error:
-      "oneroof couldn't find a way to run this folder: no dev or start script in package.json, and no index.html."
+      "oneroof couldn't find a website to run here: no dev or start script in package.json, no index.html, and no folder with a website in it."
   }
 }
 
@@ -643,10 +785,17 @@ function startHold(): void {
   holding = true
   send('preview:hold', true) // the bar starts recording
   wc.focus()
-  void pointAndAsk(wc, zoom, current, true).then(async (s) => {
+  void pointAndAsk(wc, zoom, siteDir(), true).then(async (s) => {
     const result = s ? await makeChange(wc, s) : null
     send('preview:point-result', result)
   })
+}
+
+// The folder the running site comes from (its website folder when it has one):
+// what Point and change edits and source labels point into
+function siteDir(): string | null {
+  const run = current ? runs.get(current) : undefined
+  return run ? run.appDir : current
 }
 
 function viewState(): PreviewState | null {
@@ -789,7 +938,100 @@ export async function waitForPreview(folder: string, ms: number): Promise<Previe
   }
 }
 
+// The preview doctor's Fix button: do what it says, then start the preview again
+async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; message: string }> {
+  const fix = run.state.diagnosis?.fix
+  if (!fix) return { ok: false, message: 'Nothing to fix right now.' }
+  const folder = run.appDir // keys and packages belong to the site's own folder
+  const again = (): void => {
+    run.stop()
+    shownUrl = null
+    void run.start()
+  }
+  switch (fix.kind) {
+    case 'install-package':
+    case 'npm-install': {
+      const node = findNode()
+      if (!node) {
+        run.set({ status: 'needs-node', note: null, error: 'Installing packages needs Node.js.' })
+        return { ok: false, message: 'Node.js is needed first.' }
+      }
+      run.stop()
+      shownUrl = null
+      run.stopped = false
+      const what = fix.kind === 'install-package' ? fix.name : 'the packages'
+      run.set({
+        status: 'installing',
+        url: null,
+        error: null,
+        diagnosis: null,
+        note: `Installing ${what}…`
+      })
+      const args =
+        fix.kind === 'install-package'
+          ? ['install', fix.dev ? '--save-dev' : '--save', fix.name, '--no-fund', '--no-audit']
+          : ['install', ...(fix.legacy ? ['--legacy-peer-deps'] : []), '--no-fund', '--no-audit']
+      const ok = await run.npm(node, args)
+      if (run.stopped) return { ok: false, message: 'Stopped.' }
+      if (!ok) {
+        run.diagnose()
+        run.set({
+          status: 'error',
+          note: null,
+          error: `Installing ${what} failed. ${run.lastError() ?? 'See the output below.'}`
+        })
+        return { ok: false, message: `Installing ${what} failed.` }
+      }
+      void run.start()
+      return { ok: true, message: `Installed ${what}. Starting again…` }
+    }
+    case 'pip-install': {
+      const b = run.backend
+      if (!b) return { ok: false, message: 'This project has no Python backend running.' }
+      run.set({ note: `Installing ${fix.name}…`, diagnosis: null })
+      const ok = await b.addPythonPackage(fix.name)
+      if (!ok) {
+        run.diagnose()
+        publishSoon()
+        return { ok: false, message: `Installing ${fix.name} failed. See the output.` }
+      }
+      again()
+      return { ok: true, message: `Installed ${fix.name}. Starting again…` }
+    }
+    case 'ask-key': {
+      const v = typeof value === 'string' ? value.trim() : ''
+      if (!v) return { ok: false, message: `Paste the value of ${fix.name} first.` }
+      // the .env file (the backend's own for its keys), which never goes to GitHub
+      setSecret(fix.backend && run.backend ? run.backend.dir : folder, fix.name, v)
+      again()
+      return { ok: true, message: `Saved ${fix.name}. Starting again…` }
+    }
+    case 'ask-claude': {
+      try {
+        // Claude works in the whole project; say where the site is
+        const inner =
+          folder !== run.state.folder ? ` (The site is in the ${basename(folder)} folder.)` : ''
+        sendToClaude(run.state.folder, fix.prompt + inner)
+      } catch (err) {
+        return { ok: false, message: (err as Error).message }
+      }
+      const win = mainWindowRef()
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      return { ok: true, message: 'Sent to Claude. Watch it fix this in oneroof.' }
+    }
+  }
+}
+
 export function registerPreviewIpc(): void {
+  ipcMain.handle('preview:fix', (e, value: unknown) => {
+    if (!alive(host) || e.sender !== host.webContents) return { ok: false, message: 'Not allowed' }
+    const run = current ? runs.get(current) : undefined
+    return run ? fixPreview(run, value) : { ok: false, message: 'No preview is open.' }
+  })
   ipcMain.handle('preview:open', (_e, folder: unknown) => openPreview(String(folder)))
   ipcMain.handle('preview:get', () => viewState())
   // Where the quick tab wants the page (null: not now)
@@ -829,7 +1071,7 @@ export function registerPreviewIpc(): void {
     const wc = site?.webContents
     if (!wc || !viewState()?.url) throw new Error('Start the preview first')
     wc.focus()
-    const s = await pointAndAsk(wc, zoom, current)
+    const s = await pointAndAsk(wc, zoom, siteDir())
     return s ? makeChange(wc, s) : null
   })
 
@@ -887,6 +1129,16 @@ export function registerPreviewIpc(): void {
       case 'reload':
         site?.webContents.reloadIgnoringCache()
         break
+      case 'back': {
+        const h = site?.webContents.navigationHistory
+        if (h?.canGoBack()) h.goBack()
+        break
+      }
+      case 'forward': {
+        const h = site?.webContents.navigationHistory
+        if (h?.canGoForward()) h.goForward()
+        break
+      }
       case 'open-external':
         if (run?.state.url) void shell.openExternal(run.state.url)
         break
@@ -900,6 +1152,25 @@ export function registerPreviewIpc(): void {
       case 'stop':
         run?.stop()
         shownUrl = null
+        break
+      case 'install-python':
+        if (run) {
+          run.set({
+            status: 'installing',
+            error: null,
+            note: 'Installing Python for you (a minute or two)…'
+          })
+          void installPython((text) => run.set({ note: text })).then((ok) => {
+            if (ok) void run.start()
+            else
+              run.set({
+                status: 'error',
+                note: null,
+                error:
+                  "Python didn't install here. The download page is open in your browser: install it, then press Try again."
+              })
+          })
+        }
         break
       case 'install-node':
         if (run) {

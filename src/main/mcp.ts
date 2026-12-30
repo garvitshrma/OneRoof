@@ -269,6 +269,18 @@ function describePreview(s: PreviewState | null, title: string, full = false): s
         `The preview of ${title} is still getting ready: ${s.note ?? s.status}. Call get_preview in a moment.`
       )
   }
+  if (s.backend) {
+    const b = s.backend
+    lines.push(
+      `Backend: ${b.framework}${b.folder !== '.' ? ` in ${b.folder}/` : ''}, ${b.status}${b.url ? ` at ${b.url}` : ''}${b.error ? ` (${b.error})` : ''}. Its output lines start with "backend │".`
+    )
+  }
+  if (s.diagnosis) {
+    const d = s.diagnosis
+    lines.push(
+      `What's wrong: ${d.title}. ${d.explain}${d.where ? ` (${d.where})` : ''}${d.fix ? ` oneroof shows the user a "${d.fixLabel ?? 'Fix it'}" button for this in the preview.` : ''}`
+    )
+  }
   if (s.errors.length) lines.push('Recent errors:\n' + s.errors.slice(full ? -10 : -3).join('\n'))
   if (full && s.log.length) lines.push('Last output:\n' + s.log.slice(-15).join('\n'))
   return lines.join('\n\n')

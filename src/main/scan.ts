@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { basename, join } from 'path'
 import { isPickedFolder } from './folders'
 import { detect as detectBackend } from './render'
@@ -14,8 +14,9 @@ import { findServiceForRepo } from './render'
 export type ProjectScan = {
   name: string
   isGitRepo: boolean
-  // A website at the top of the folder (what Vercel deploys today)
-  website: { framework: string } | null
+  // The website, at the top of the folder or in a folder of its own
+  // (rootDir: like "frontend" or "bitefy-frontend"; "" for the top)
+  website: { framework: string; rootDir: string } | null
   // A website found in a subfolder instead (not deployable from here yet)
   websiteElsewhere: string | null
   backend: {
@@ -88,6 +89,94 @@ function websiteAt(dir: string): { framework: string } | null {
   return null
 }
 
+// Folders a project keeps its own parts in, never a website or backend of its own
+const NOT_A_PART =
+  /^(\..*|node_modules|venv|env|dist|build|out|staticfiles|static|media|__pycache__|coverage|public|assets|docs|tests?|migrations|freeze)$/i
+
+// First-level folders worth a look, likeliest first
+function subfolders(folder: string, likely: RegExp): string[] {
+  let names: string[]
+  try {
+    names = readdirSync(folder).filter((n) => {
+      if (NOT_A_PART.test(n)) return false
+      try {
+        return statSync(join(folder, n)).isDirectory()
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return []
+  }
+  return names.sort((a, b) => Number(likely.test(b)) - Number(likely.test(a)))
+}
+
+// The website: at the top, or in a folder of its own (frontend, client,
+// bitefy-frontend, web…)
+export function findWebsite(folder: string): { framework: string; rootDir: string } | null {
+  const top = websiteAt(folder)
+  if (top && !isBackendDir(folder)) return { ...top, rootDir: '' }
+  for (const sub of subfolders(folder, /front|client|web|site|ui|app/i)) {
+    const dir = join(folder, sub)
+    if (isBackendDir(dir)) continue
+    // A folder with only an index.html deep inside a backend is a template, not a site
+    const found = websiteAt(dir)
+    if (found && (found.framework !== 'plain HTML site' || /front|client|web|site/i.test(sub)))
+      return { ...found, rootDir: sub }
+  }
+  return top ? { ...top, rootDir: '' } : null
+}
+
+// Django, Flask, FastAPI or a Node server lives here
+function isBackendDir(dir: string): boolean {
+  const has = (p: string): boolean => existsSync(join(dir, p))
+  if (has('manage.py')) return true
+  if (has('requirements.txt') || has('pyproject.toml')) {
+    // A Python project with a web framework
+    try {
+      // (requirements.txt saved as UTF-16 by PowerShell still reads: drop the zero bytes)
+      const reqBytes = has('requirements.txt') ? readFileSync(join(dir, 'requirements.txt')) : null
+      const reqs = (
+        (reqBytes ? Buffer.from(reqBytes.filter((b) => b !== 0)).toString('utf8') : '') +
+        (has('pyproject.toml') ? readFileSync(join(dir, 'pyproject.toml'), 'utf8') : '')
+      ).toLowerCase()
+      if (/django|flask|fastapi|starlette|gunicorn|uvicorn/.test(reqs)) return true
+    } catch {
+      /* fall through */
+    }
+  }
+  if (has('package.json')) {
+    const { deps } = readPkg(dir)
+    if (
+      Object.keys(SERVER_DEPS).some((d) => d in deps) &&
+      !SITE_DEPS.slice(0, 7).some((d) => d in deps)
+    )
+      return true
+  }
+  return false
+}
+
+// Django: the folder with wsgi.py names the start command (gunicorn mysite.wsgi).
+// A Procfile's "web:" line wins, even one saved as UTF-16 by PowerShell.
+function pythonStart(dir: string): string | null {
+  try {
+    const raw = readFileSync(join(dir, 'Procfile'))
+    const text = Buffer.from(raw.filter((b) => b !== 0))
+      .toString('utf8')
+      .replace(/^[\uFEFF\uFFFD]+/u, '')
+    const m = /^\s*web:\s*(.+)$/m.exec(text)
+    if (m) return m[1].trim()
+  } catch {
+    /* no Procfile */
+  }
+  if (existsSync(join(dir, 'manage.py'))) {
+    for (const sub of subfolders(dir, /backend|config|core|project|site/i)) {
+      if (existsSync(join(dir, sub, 'wsgi.py'))) return `gunicorn ${sub}.wsgi`
+    }
+  }
+  return null
+}
+
 function serverFramework(dir: string, runtime: 'node' | 'python'): string {
   if (runtime === 'python') {
     if (existsSync(join(dir, 'manage.py'))) return 'Django'
@@ -105,26 +194,51 @@ function serverFramework(dir: string, runtime: 'node' | 'python'): string {
   return 'Node'
 }
 
-function findBackend(folder: string, rootIsSite: boolean): ProjectScan['backend'] {
-  const found = detectBackend(folder)
-  if (!found.runtime) return null
-  const dir = found.rootDir ? join(folder, found.rootDir) : folder
-  if (!found.rootDir) {
-    // Top-level package.json/requirements.txt: is it really a server?
-    if (found.runtime === 'node') {
-      const { deps } = readPkg(dir)
-      const isServer = Object.keys(SERVER_DEPS).some((d) => d in deps)
-      if (!isServer || rootIsSite) return null
-    } else if (rootIsSite) {
-      return null
+export function findBackend(folder: string, websiteDir: string | null): ProjectScan['backend'] {
+  // Where it could be: the top, then folders like backend/server/api/bitefy-backend
+  const places = ['', ...subfolders(folder, /back|server|api/i)].filter(
+    (sub) => sub !== websiteDir || sub === ''
+  )
+  for (const sub of places) {
+    const dir = sub ? join(folder, sub) : folder
+    if (sub === '' && websiteDir === '' && !isBackendDir(dir)) continue // the top is the website
+    if (!isBackendDir(dir)) continue
+    const has = (p: string): boolean => existsSync(join(dir, p))
+    if (has('manage.py') || has('requirements.txt') || has('pyproject.toml')) {
+      const django = has('manage.py')
+      return {
+        rootDir: sub,
+        runtime: 'python',
+        buildCommand: has('requirements.txt') ? 'pip install -r requirements.txt' : 'pip install .',
+        startCommand:
+          pythonStart(dir) ?? (django ? 'gunicorn <your_project>.wsgi' : 'gunicorn app:app'),
+        framework: serverFramework(dir, 'python')
+      }
+    }
+    let start = 'node server.js'
+    try {
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+      if (pkg.scripts?.start) start = 'npm start'
+    } catch {
+      /* keep the default */
+    }
+    return {
+      rootDir: sub,
+      runtime: 'node',
+      buildCommand: 'npm install',
+      startCommand: start,
+      framework: serverFramework(dir, 'node')
     }
   }
+  // The old rule as a last resort (backend/, server/, api/ with any package.json)
+  const found = detectBackend(folder)
+  if (!found.runtime || !found.rootDir) return null
   return {
     rootDir: found.rootDir,
     runtime: found.runtime,
     buildCommand: found.buildCommand,
     startCommand: found.startCommand,
-    framework: serverFramework(dir, found.runtime)
+    framework: serverFramework(join(folder, found.rootDir), found.runtime)
   }
 }
 
@@ -174,22 +288,14 @@ export function scanProject(folder: string): ProjectScan {
       remote: gitRemote(folder)
     }
   }
-  const website = websiteAt(folder)
-  let websiteElsewhere: string | null = null
-  if (!website) {
-    for (const sub of ['frontend', 'client', 'web', 'site', 'app']) {
-      if (websiteAt(join(folder, sub))) {
-        websiteElsewhere = sub
-        break
-      }
-    }
-  }
+  const website = findWebsite(folder)
+  const websiteElsewhere: string | null = null // websites in folders deploy now
   return {
     name: basename(folder),
     isGitRepo: existsSync(join(folder, '.git')),
     website,
     websiteElsewhere,
-    backend: findBackend(folder, !!website),
+    backend: findBackend(folder, website ? website.rootDir : null),
     keyCount: countKeys(folder),
     appKind: null,
     remote: gitRemote(folder)

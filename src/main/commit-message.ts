@@ -1,6 +1,7 @@
 import fs from 'fs'
 import { basename, dirname, join } from 'path'
 import git from 'isomorphic-git'
+import { gitFs } from './git-fs'
 import { quickAnswer } from './ai'
 import { hasServer, serverCommitNote, ServerSaid } from './oneroof-server'
 
@@ -27,7 +28,7 @@ const MAX_PROMPT_CHARS = 3500 // enough to see what a change is about, and half 
 
 // Same reading of git's status matrix as the push: [path, head, workdir, stage]
 export async function listChanges(dir: string): Promise<Change[]> {
-  const matrix = await git.statusMatrix({ fs, dir })
+  const matrix = await git.statusMatrix({ fs: gitFs(dir), dir })
   const changes: Change[] = []
   for (const [path, head, workdir, stage] of matrix) {
     if (head === 1 && workdir === 1 && stage === 1) continue
@@ -174,8 +175,8 @@ function roughDiff(before: string, after: string): string[] {
 
 async function readHead(dir: string, path: string): Promise<string | null> {
   try {
-    const oid = await git.resolveRef({ fs, dir, ref: 'HEAD' })
-    const { blob } = await git.readBlob({ fs, dir, oid, filepath: path })
+    const oid = await git.resolveRef({ fs: gitFs(dir), dir, ref: 'HEAD' })
+    const { blob } = await git.readBlob({ fs: gitFs(dir), dir, oid, filepath: path })
     return readText(blob)
   } catch {
     return null

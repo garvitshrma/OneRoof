@@ -31,7 +31,14 @@ const EDITABLE: Partial<Record<BlockType, Record<string, z.ZodType>>> = {
     visibility: z.enum(['private', 'public']),
     commitMessage: z.string().max(500)
   },
-  vercel: { projectName: z.string().max(100) },
+  vercel: {
+    projectName: z.string().max(100),
+    // The website's folder inside the repo ("" for the top), like "bitefy-frontend"
+    rootDir: z
+      .string()
+      .max(200)
+      .regex(/^(?!\/)(?!.*\.\.)[\w./-]*$/, 'A folder inside the project')
+  },
   render: {
     serviceName: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/i, 'Use letters, numbers and -'),
     rootDir: z.string().max(200),
@@ -184,7 +191,7 @@ export const setField = defineCommand({
   name: 'canvas.setField',
   kind: 'canvas',
   summary:
-    'Fill in a field on a block. github: repoName, description, visibility ("private"|"public"), commitMessage. vercel: projectName. render: serviceName, rootDir, runtime ("node"|"python"), buildCommand, startCommand.',
+    'Fill in a field on a block. github: repoName, description, visibility ("private"|"public"), commitMessage. vercel: projectName, rootDir (the folder of the website inside the repo, "" for the top). render: serviceName, rootDir, runtime ("node"|"python"), buildCommand, startCommand.',
   input: z.object({ blockId, field: z.string(), value: z.union([z.string(), z.boolean()]) }),
   describe: (i) => `Set ${i.field} on ${i.blockId}`,
   run: (i, ctx) => {

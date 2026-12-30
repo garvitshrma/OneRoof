@@ -107,6 +107,8 @@ const api = {
     get: () => ipcRenderer.invoke('preview:get'),
     action: (a: { type: string }) => ipcRenderer.send('preview:action', a),
     point: () => ipcRenderer.invoke('preview:point'),
+    // The preview doctor's Fix button (value: a key's value, when it asks for one)
+    fix: (value?: string) => ipcRenderer.invoke('preview:fix', value),
     // Who makes the change: 'oneroof' (its own AI) or 'claude' (the Claude panel). No argument: just read it
     pointWith: (next?: 'oneroof' | 'claude') => ipcRenderer.invoke('preview:point-with', next),
     cancelPoint: () => ipcRenderer.send('preview:point-cancel'),

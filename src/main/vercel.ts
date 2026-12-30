@@ -190,6 +190,7 @@ type Project = {
   createdAt?: number
   link?: { type?: string; org?: string; repo?: string; productionBranch?: string }
   targets?: { production?: { alias?: string[] } }
+  rootDirectory?: string | null
 }
 
 type Deployment = {
@@ -210,6 +211,8 @@ export type DeployRequest = {
   commitSha?: string
   // The project on this computer, so the deploy doctor can look at its files
   folder?: string
+  // The website's folder inside the repo, when it isn't at the top (like "frontend")
+  rootDirectory?: string
 }
 export type DeployResult = { projectId: string; projectName: string; url: string }
 type DeployReport = (update: { message: string; logs?: string[] }) => void
@@ -382,6 +385,14 @@ async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployR
 
   report({ message: 'Setting up the Vercel project…' })
   const project = await ensureProject(name, owner, repo)
+  // The website lives in a folder of the repo: Vercel builds from there
+  const root = (req.rootDirectory ?? '').replace(/^\.?\/+|\/+$/g, '')
+  if (root && !/(^|\/)\.\.(\/|$)/.test(root) && (project.rootDirectory ?? '') !== root) {
+    await vercelApi(`/v9/projects/${encodeURIComponent(project.id)}`, {
+      method: 'PATCH',
+      body: { rootDirectory: root }
+    })
+  }
 
   report({ message: 'Starting the deploy…' })
   const created = await vercelApi<Deployment>('/v13/deployments', {
@@ -416,7 +427,8 @@ async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployR
       const raw = `${d.errorMessage || STATE_LABEL[d.readyState]}${detail}`
       if (d.readyState === 'ERROR') {
         // The deploy doctor: what went wrong, in plain words, and a fix
-        const folder = req.folder && isPickedFolder(req.folder) ? req.folder : undefined
+        const base = req.folder && isPickedFolder(req.folder) ? req.folder : undefined
+        const folder = base && root ? join(base, root) : base
         const full = await latestLogs(d.id, 300)
         const diagnosis = diagnose({
           log: full.join('\n'),

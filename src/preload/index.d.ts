@@ -100,7 +100,7 @@ type SecretsReport = {
 type ProjectScan = {
   name: string
   isGitRepo: boolean
-  website: { framework: string } | null
+  website: { framework: string; rootDir: string } | null
   websiteElsewhere: string | null
   backend: {
     rootDir: string
@@ -151,6 +151,35 @@ type PreviewView = {
   errors: string[]
   log: string[]
   node: { source: 'system' | 'oneroof'; version?: string } | null
+  // The preview doctor (src/main/preview-rules.ts)
+  diagnosis: {
+    id: string
+    title: string
+    explain: string
+    fix?: {
+      kind: 'install-package' | 'npm-install' | 'ask-key' | 'ask-claude' | 'pip-install'
+      name?: string
+    }
+    fixLabel?: string
+    where?: string
+  } | null
+  // The project's backend (Django, Flask, FastAPI, Node), running next to the site
+  backend: {
+    framework: string
+    folder: string
+    status:
+      | 'idle'
+      | 'needs-python'
+      | 'needs-node'
+      | 'installing'
+      | 'starting'
+      | 'running'
+      | 'error'
+      | 'stopped'
+    url: string | null
+    note: string | null
+    error: string | null
+  } | null
 }
 type QuickToMain =
   | { type: 'ask'; text: string; canvasId?: string }
@@ -306,6 +335,7 @@ declare global {
           | { ok: false; request: string; error: string }
           | null
         >
+        fix: (value?: string) => Promise<{ ok: boolean; message: string }>
         cancelPoint: () => void
         undoPoint: () => Promise<string[]>
         pointWith: (next?: 'oneroof' | 'claude') => Promise<'oneroof' | 'claude'>
@@ -432,6 +462,7 @@ declare global {
           branch?: string
           commitSha?: string
           folder?: string
+          rootDirectory?: string
         }) => Promise<{ projectId: string; projectName: string; url: string }>
         diagnosis: (nodeId: string) => Promise<DeployDiagnosis | null>
         fix: (

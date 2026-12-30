@@ -351,7 +351,6 @@ function FolderStep({
   function build(goOnline: boolean): void {
     if (folder && scan) onBuild(folder, scan, goOnline)
   }
-  const hosts = !!scan && (!!scan.website || !!scan.backend)
 
   // Only the accounts this folder needs, each with the reason
   const needs = scan
@@ -493,16 +492,18 @@ function FolderStep({
       {error && <p className="setup-error">{error}</p>}
 
       <footer className="setup-foot">
-        <button className="btn btn--ghost" disabled={!scan || !!busy} onClick={() => build(false)}>
-          Only set up the canvas
-        </button>
+        {/* Setting up never saves or pushes anything: the checklist opens and
+            waits for the person to press its button, after they've looked */}
+        <p className="setup-foot-note">
+          Nothing is saved to GitHub or put online until you press the button yourself.
+        </p>
         <button
           className="btn btn--primary setup-go"
-          disabled={!ready || !!busy}
-          title={scan && !ready ? 'Connect the accounts above first' : undefined}
-          onClick={() => build(true)}
+          disabled={!scan || !!busy}
+          title={scan && !ready ? 'You can connect the accounts later, too' : undefined}
+          onClick={() => build(false)}
         >
-          {hosts ? 'Put it online' : 'Save to GitHub'}
+          Set it up
         </button>
       </footer>
     </section>

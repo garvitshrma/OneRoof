@@ -3580,3 +3580,46 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
   background: color-mix(in srgb, var(--blue) 24%, transparent);
   color: var(--blue-hi);
 }
+
+/* The preview doctor: what went wrong, in plain words, with a Fix button */
+.qpv-doctor { display: grid; gap: 10px; justify-items: center; width: min(460px, 100%); }
+.qpv-doctor-text { display: grid; gap: 6px; }
+.qpv-doctor-text strong { color: #ffb3ab; font-size: 14px; font-weight: 800; line-height: 1.35; }
+.qpv-doctor-text p { margin: 0; }
+.qpv-doctor-text small { color: #6b6b72; font-size: 11.5px; font-family: 'Cascadia Mono', Consolas, monospace; }
+.qpv-doctor input {
+  width: 100%; box-sizing: border-box; padding: 8px 11px; border-radius: 10px;
+  border: 1px solid #34343a; background: #111113; color: #ececee; font: inherit; font-size: 13px;
+}
+.qpv-doctor input:focus { outline: none; border-color: #8fb4ff; }
+.qpv-doctor-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.qpv-doctor-ok, .qpv-doctor-err { margin: 0 !important; font-size: 12.5px !important; }
+.qpv-doctor-ok { color: #5fd38d !important; }
+.qpv-doctor-err { color: #ffb3ab !important; }
+/* While the site runs: one slim line above the page */
+.qpv-doctor-strip {
+  margin: 6px 0 2px; padding: 7px 8px 7px 12px; border-radius: 12px;
+  background: rgba(255, 138, 128, 0.09); border: 1px solid rgba(255, 138, 128, 0.28);
+}
+.qpv-doctor.is-compact {
+  width: 100%; grid-template-columns: 1fr auto; align-items: center; justify-items: stretch; gap: 8px;
+}
+.qpv-doctor.is-compact .qpv-doctor-text strong { font-size: 12.5px; }
+.qpv-doctor.is-compact input { grid-column: 1 / -1; }
+.qpv-doctor.is-compact .qpv-doctor-actions { justify-content: flex-end; }
+.qpv-doctor.is-compact .btn { padding: 5px 12px; font-size: 12px; min-height: 0; }
+.qpv-doctor.is-compact > p { grid-column: 1 / -1; }
+
+/* The project's backend, one line under the preview bar */
+.qpv-backend {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; padding: 6px 10px;
+  border-radius: 10px; background: #161618; border: 1px solid #26262a; font-size: 12px; color: #9a9aa1;
+}
+.qpv-backend i { width: 8px; height: 8px; border-radius: 50%; background: #6b6b72; flex: none; }
+.qpv-backend.is-running i { background: #5fd38d; }
+.qpv-backend.is-installing i, .qpv-backend.is-starting i { background: #8fb4ff; animation: claude-pulse 1.2s ease-in-out infinite; }
+.qpv-backend.is-error i, .qpv-backend.is-stopped i, .qpv-backend.is-needs-python i, .qpv-backend.is-needs-node i { background: #ff8a80; }
+.qpv-backend-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qpv-backend-text strong { color: #ececee; font-weight: 700; }
+.qpv-backend .btn { padding: 4px 11px; font-size: 12px; min-height: 0; flex: none; }
+@media (prefers-reduced-motion: reduce) { .qpv-backend i { animation: none !important; } }

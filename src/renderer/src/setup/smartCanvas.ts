@@ -35,7 +35,7 @@ export function describePlan(scan: ProjectScan): string[] {
     lines.push(
       ex?.vercel
         ? `Your ${scan.website.framework}, still at ${ex.vercel.url.replace(/^https:\/\//, '')} (your existing Vercel project)`
-        : `Your ${scan.website.framework}, online with Vercel`
+        : `Your ${scan.website.framework}${scan.website.rootDir ? ` from ${scan.website.rootDir}/` : ''}, online with Vercel`
     )
   }
   if (scan.backend) {
@@ -126,6 +126,13 @@ export async function buildProjectCanvas(folderPath: string, scan: ProjectScan):
         field: 'projectName',
         value: vercelName
       })
+      if (scan.website?.rootDir) {
+        await cmd.run('canvas.setField', {
+          blockId: v.blockId,
+          field: 'rootDir',
+          value: scan.website.rootDir
+        })
+      }
       await show(v.blockId)
     }
 
