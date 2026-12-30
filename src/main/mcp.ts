@@ -251,7 +251,11 @@ function describePreview(s: PreviewState | null, title: string, full = false): s
   const lines: string[] = []
   switch (s.status) {
     case 'running':
-      lines.push(`${title} is live in the preview at ${s.url}. It updates as files change.`)
+      lines.push(
+        s.mode === 'desktop'
+          ? `${title} is a desktop app, running in its own window (not in oneroof's preview, so look_at_preview can't see it). Its output and errors are below.`
+          : `${title} is live in the preview at ${s.url}. It updates as files change.`
+      )
       break
     case 'needs-node':
       lines.push(

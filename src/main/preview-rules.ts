@@ -10,6 +10,7 @@ export type PreviewFix =
   | { kind: 'npm-install'; legacy?: boolean } // install what package.json lists
   | { kind: 'ask-key'; name: string; backend?: boolean } // the person types its value, it goes in .env
   | { kind: 'pip-install'; name: string } // a Python package the backend imports
+  | { kind: 'npm-rebuild'; name: string } // run a package's own install step again
   | { kind: 'ask-claude'; prompt: string } // a mistake in the code: Claude fixes it
 
 export type PreviewDiagnosis = {
@@ -318,6 +319,25 @@ type Rule = (text: string, folder: string) => PreviewDiagnosis | null
 
 const RULES: Rule[] = [
   pythonProblem,
+  // Packages that download a program while installing (Electron, esbuild,
+  // Puppeteer's browser…) and got cut off
+  (text) => {
+    const electron = /Electron failed to install correctly/.test(text)
+    const esbuild =
+      /esbuild.{0,80}(?:installed esbuild for another platform|The package "@esbuild\/[\w-]+" could not be found)/i.test(
+        text
+      )
+    const puppeteer = /Could not find (?:Chrome|Chromium|expected browser)/i.test(text)
+    const name = electron ? 'electron' : esbuild ? 'esbuild' : puppeteer ? 'puppeteer' : null
+    if (!name) return null
+    return {
+      id: 'download-cut',
+      title: `${name[0].toUpperCase()}${name.slice(1)} didn't finish downloading`,
+      explain: `While installing, ${name} downloads a program of its own. Newer npm (version 12) skips that step unless the project allows it, and a slow connection or an antivirus check can cut it off too. oneroof can allow ${name}'s install step (npm writes that into package.json) and run it again.`,
+      fix: { kind: 'npm-rebuild', name },
+      fixLabel: `Allow and download ${name}`
+    }
+  },
   // npm couldn't agree on versions while installing
   (text) =>
     /ERESOLVE (?:unable to resolve dependency tree|could not resolve)/.test(text)

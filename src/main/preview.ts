@@ -47,7 +47,7 @@ export type PreviewState = {
   folder: string
   name: string
   status: Status
-  mode: 'dev' | 'start' | 'static' | null
+  mode: 'dev' | 'start' | 'static' | 'desktop' | null
   url: string | null
   note: string | null // what's happening right now
   error: string | null // why it stopped, in plain words
@@ -160,7 +160,65 @@ class Run {
       })
     }
     this.set({ node: { source: node.source, version: node.version } })
+    if (plan.mode === 'desktop') return this.startDesktop(node, plan.script)
     await this.startNode(node, plan.mode)
+  }
+
+  // A desktop app (Electron, Tauri): its own window opens; here go its output,
+  // its status and the doctor
+  async startDesktop(node: NodeRuntime, script: 'dev' | 'start'): Promise<void> {
+    const folder = this.appDir
+    if (!existsSync(join(folder, 'node_modules'))) {
+      this.set({ status: 'installing', note: 'Installing the app’s packages (first time only)…' })
+      const ok = await this.npm(node, ['install', '--no-fund', '--no-audit'])
+      if (this.stopped) return
+      if (!ok) {
+        this.diagnose()
+        return this.set({
+          status: 'error',
+          note: null,
+          error: `Installing packages failed. ${this.lastError() ?? 'See the output below.'}`
+        })
+      }
+    }
+    this.set({ status: 'starting', note: 'Opening your app in its own window…' })
+    const env = envFor(node, { FORCE_COLOR: '0', BROWSER: 'none' })
+    delete env.ELECTRON_RUN_AS_NODE // the app must start as an app, not as plain Node
+    const child = spawn(node.node, [node.npmCli, 'run', script], {
+      cwd: folder,
+      env,
+      windowsHide: true,
+      detached: process.platform !== 'win32'
+    })
+    this.child = child
+    const onOut = (d: Buffer): void => this.line(d.toString())
+    child.stdout?.on('data', onOut)
+    child.stderr?.on('data', onOut)
+    child.on('error', (err) => this.set({ status: 'error', note: null, error: err.message }))
+    child.on('close', (code) => {
+      if (this.child !== child) return
+      this.child = null
+      if (this.stopped) return
+      this.diagnose()
+      if (this.state.status === 'running') {
+        // Closing the app's window ends it: that's not a failure
+        this.set({
+          status: 'stopped',
+          note: null,
+          error: code === 0 ? null : `The app stopped (exit code ${code}).`
+        })
+      } else {
+        this.set({
+          status: 'error',
+          note: null,
+          error: `The app stopped before it opened. ${this.lastError() ?? ''}`.trim()
+        })
+      }
+    })
+    // Still going after a few seconds: its window is up (or about to be)
+    await sleep(4000)
+    if (this.child === child && !this.stopped)
+      this.set({ status: 'running', note: null, url: null })
   }
 
   // The backend starts next to the website; the website is told where it is
@@ -168,6 +226,10 @@ class Run {
     this.backend?.stop()
     this.backend = null
     this.backendUrl = null
+    if (!('error' in plan) && plan.mode === 'desktop') {
+      this.state.backend = null
+      return // a desktop app runs its own parts
+    }
     const folder = this.state.folder
     const siteDir = 'error' in plan ? null : relative(folder, plan.dir).split(sep).join('/')
     const info = findBackend(folder, siteDir)
@@ -244,7 +306,11 @@ class Run {
       }
     }
 
-    const port = await freePort()
+    // Create React App and Next.js: their usual port 3000 when it's free, since
+    // Google sign-in and CORS settings usually list localhost:3000
+    const fw = detectFrontend(folder).framework
+    const port =
+      fw === 'Create React App' || fw === 'Next.js' ? await pickPort(3000) : await freePort()
     this.set({
       status: 'starting',
       note: `Starting ${mode === 'dev' ? 'the dev server' : 'the app'}…`
@@ -586,6 +652,7 @@ function readScript(folder: string, mode: 'dev' | 'start'): string {
 
 type Plan =
   | { mode: 'dev' | 'start'; dir: string }
+  | { mode: 'desktop'; dir: string; script: 'dev' | 'start' }
   | { mode: 'static'; root: string; dir: string }
   | { error: string }
 
@@ -614,10 +681,23 @@ function planAt(folder: string): Plan {
   }
   // Desktop and phone apps open their own window; a browser preview can't show them
   const deps = { ...pkg?.dependencies, ...pkg?.devDependencies }
-  const app = ['electron', '@tauri-apps/cli', 'react-native', 'expo'].find((d) => d in deps)
-  if (app) {
+  // Desktop apps open their own window: oneroof runs them and shows their output
+  const desktop = ['electron', 'electron-vite', '@tauri-apps/cli'].find((d) => d in deps)
+  if (desktop) {
+    const script = pkg?.scripts?.dev ? 'dev' : pkg?.scripts?.start ? 'start' : null
+    if (!script)
+      return {
+        error:
+          "This desktop app has no dev or start script in package.json, so oneroof doesn't know how to run it."
+      }
+    return { mode: 'desktop', dir: folder, script }
+  }
+  // Phone apps run on a phone or an emulator: not here (yet)
+  const phone = ['react-native', 'expo'].find((d) => d in deps)
+  if (phone) {
     return {
-      error: `This is a ${app === 'electron' ? 'desktop (Electron)' : app.includes('tauri') ? 'desktop (Tauri)' : 'phone'} app, so it runs in its own window, not in a browser preview.`
+      error:
+        'This is a phone app, so it runs on a phone or an emulator, not in oneroof yet. Use Expo Go or Android Studio for now.'
     }
   }
   if (pkg?.scripts?.dev) return { mode: 'dev', dir: folder }
@@ -950,6 +1030,7 @@ async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; mess
   }
   switch (fix.kind) {
     case 'install-package':
+    case 'npm-rebuild':
     case 'npm-install': {
       const node = findNode()
       if (!node) {
@@ -959,7 +1040,7 @@ async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; mess
       run.stop()
       shownUrl = null
       run.stopped = false
-      const what = fix.kind === 'install-package' ? fix.name : 'the packages'
+      const what = fix.kind === 'npm-install' ? 'the packages' : fix.name
       run.set({
         status: 'installing',
         url: null,
@@ -970,7 +1051,16 @@ async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; mess
       const args =
         fix.kind === 'install-package'
           ? ['install', fix.dev ? '--save-dev' : '--save', fix.name, '--no-fund', '--no-audit']
-          : ['install', ...(fix.legacy ? ['--legacy-peer-deps'] : []), '--no-fund', '--no-audit']
+          : fix.kind === 'npm-rebuild'
+            ? ['rebuild', fix.name, '--foreground-scripts'] // its download again, with its progress shown
+            : ['install', ...(fix.legacy ? ['--legacy-peer-deps'] : []), '--no-fund', '--no-audit']
+      // npm 12 doesn't run packages' install scripts unless the project allows
+      // them. The button is the person allowing this one package: npm writes
+      // that into package.json (older npm has no such command; that's fine)
+      if (fix.kind === 'npm-rebuild') {
+        run.line(`Allowing ${fix.name}'s install step (npm approve-scripts ${fix.name})…`)
+        await run.npm(node, ['approve-scripts', fix.name])
+      }
       const ok = await run.npm(node, args)
       if (run.stopped) return { ok: false, message: 'Stopped.' }
       if (!ok) {
@@ -981,6 +1071,21 @@ async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; mess
           error: `Installing ${what} failed. ${run.lastError() ?? 'See the output below.'}`
         })
         return { ok: false, message: `Installing ${what} failed.` }
+      }
+      // Electron's download "succeeded" but its program still isn't there: keep its
+      // output on screen instead of starting again into the same error
+      if (
+        fix.kind === 'npm-rebuild' &&
+        fix.name === 'electron' &&
+        !existsSync(join(folder, 'node_modules', 'electron', 'path.txt'))
+      ) {
+        run.set({
+          status: 'error',
+          note: null,
+          diagnosis: null,
+          error: "Electron's download still didn't finish. Its own words are in the output below."
+        })
+        return { ok: false, message: "Electron's download still didn't finish. See the output." }
       }
       void run.start()
       return { ok: true, message: `Installed ${what}. Starting again…` }

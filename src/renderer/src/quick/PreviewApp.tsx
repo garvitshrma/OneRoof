@@ -211,7 +211,9 @@ export default function PreviewPane({
                   ? 'Draw around it, then say what to change'
                   : live
                     ? s!.url!.replace(/^https?:\/\//, '').replace(/\/$/, '')
-                    : LABEL[s?.status ?? 'idle']}
+                    : s?.mode === 'desktop' && s.status === 'running'
+                      ? 'Running in its own window'
+                      : LABEL[s?.status ?? 'idle']}
           </span>
         </span>
         {canUndo && (
@@ -293,7 +295,7 @@ export default function PreviewPane({
         >
           <Icon d="M7 12.5V8.6M4.3 8.6h5.4L8.8 6V2.3H5.2V6Z" />
         </button>
-        {s && (live || busy) && (
+        {s && (live || busy || (s.mode === 'desktop' && s.status === 'running')) && (
           <button
             className="qpv-icon"
             onClick={() => act('stop')}
@@ -334,7 +336,28 @@ export default function PreviewPane({
                 </button>
               </div>
             )}
-            {(s?.status === 'error' || s?.status === 'stopped') && (
+            {s?.mode === 'desktop' && s.status === 'running' && (
+              <div className="qpv-card">
+                <h2>Your app is running in its own window</h2>
+                <p>
+                  Desktop apps open their own window, so look for it on your taskbar. Its output and
+                  any errors show here.
+                </p>
+                <button className="btn btn--secondary" onClick={() => act('restart')}>
+                  Restart the app
+                </button>
+              </div>
+            )}
+            {s?.mode === 'desktop' && s.status === 'stopped' && !s.error && (
+              <div className="qpv-card">
+                <h2>The app is closed</h2>
+                <button className="btn btn--primary" onClick={() => act('restart')}>
+                  Open it again
+                </button>
+              </div>
+            )}
+            {(s?.status === 'error' ||
+              (s?.status === 'stopped' && (s.mode !== 'desktop' || s.error))) && (
               <div className="qpv-card">
                 <h2>
                   {s.status === 'error' ? 'The project didn’t start' : 'The project is stopped'}

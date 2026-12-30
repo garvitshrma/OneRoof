@@ -144,7 +144,7 @@ type PreviewView = {
     | 'running'
     | 'error'
     | 'stopped'
-  mode: 'dev' | 'start' | 'static' | null
+  mode: 'dev' | 'start' | 'static' | 'desktop' | null
   url: string | null
   note: string | null
   error: string | null
@@ -157,7 +157,8 @@ type PreviewView = {
     title: string
     explain: string
     fix?: {
-      kind: 'install-package' | 'npm-install' | 'ask-key' | 'ask-claude' | 'pip-install'
+      kind:
+        'install-package' | 'npm-install' | 'ask-key' | 'ask-claude' | 'pip-install' | 'npm-rebuild'
       name?: string
     }
     fixLabel?: string
