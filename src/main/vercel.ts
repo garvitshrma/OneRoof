@@ -4,6 +4,8 @@ import { randomBytes } from 'crypto'
 import { readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { serverCall, ServerSaid } from './oneroof-server'
+import { isPickedFolder } from './folders'
+import { diagnose, diagnoses, localKeyNames } from './deploy-rules'
 
 // Everything Vercel-related goes through this module (abstraction boundary).
 //
@@ -206,6 +208,8 @@ export type DeployRequest = {
   // Optional: deploy this exact commit (used when oneroof fills in for a missed auto-deploy)
   branch?: string
   commitSha?: string
+  // The project on this computer, so the deploy doctor can look at its files
+  folder?: string
 }
 export type DeployResult = { projectId: string; projectName: string; url: string }
 type DeployReport = (update: { message: string; logs?: string[] }) => void
@@ -297,7 +301,7 @@ const STATE_LABEL: Record<Deployment['readyState'], string> = {
 }
 
 // The last few build log lines, so the block can show what's happening
-async function latestLogs(deploymentId: string): Promise<string[]> {
+async function latestLogs(deploymentId: string, count = 6): Promise<string[]> {
   try {
     const events = await vercelApi<
       Array<{ type?: string; payload?: { text?: string }; text?: string }>
@@ -306,7 +310,7 @@ async function latestLogs(deploymentId: string): Promise<string[]> {
       .filter((e) => e.type === 'stdout' || e.type === 'stderr' || e.type === 'command')
       .map((e) => (e.payload?.text ?? e.text ?? '').trim())
       .filter(Boolean)
-      .slice(-6)
+      .slice(-count)
   } catch {
     return []
   }
@@ -409,7 +413,23 @@ async function deploy(req: DeployRequest, report: DeployReport): Promise<DeployR
 
     if (d.readyState === 'ERROR' || d.readyState === 'CANCELED') {
       const detail = logs.length ? `\n${logs.slice(-3).join('\n')}` : ''
-      throw new Error(`${d.errorMessage || STATE_LABEL[d.readyState]}${detail}`)
+      const raw = `${d.errorMessage || STATE_LABEL[d.readyState]}${detail}`
+      if (d.readyState === 'ERROR') {
+        // The deploy doctor: what went wrong, in plain words, and a fix
+        const folder = req.folder && isPickedFolder(req.folder) ? req.folder : undefined
+        const full = await latestLogs(d.id, 300)
+        const diagnosis = diagnose({
+          log: full.join('\n'),
+          error: d.errorMessage ?? '',
+          folder,
+          localKeys: localKeyNames(folder)
+        })
+        if (diagnosis) {
+          diagnoses.set(req.nodeId, { diagnosis, projectId: project.id, folder })
+          throw new Error(`${diagnosis.title}. ${diagnosis.explain}`)
+        }
+      }
+      throw new Error(raw)
     }
     if (d.readyState === 'READY' && d.aliasAssigned) {
       return { projectId: project.id, projectName: project.name, url: bestUrl(d) }
@@ -546,6 +566,7 @@ export function registerVercelIpc(): void {
   ipcMain.handle('vercel:deploy', async (event, req: DeployRequest) => {
     if (deploying.has(req.repoFullName)) throw new Error('This project is already deploying')
     deploying.add(req.repoFullName)
+    diagnoses.delete(req.nodeId) // a new try: the old diagnosis no longer applies
     const report: DeployReport = (update) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('vercel:deploy-progress', { nodeId: req.nodeId, ...update })

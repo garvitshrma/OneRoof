@@ -26,6 +26,8 @@ import AddBlockMenu from './components/AddBlockMenu'
 import { BlockBoundary } from './components/BlockBoundary'
 import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
+import ClaudePanel from './components/ClaudePanel'
+import { setClaudeOpen, useClaude } from './stores/claude'
 import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
 import PutOnline, { type PutProgress, type PutSignal } from './components/PutOnline'
@@ -883,6 +885,22 @@ function Canvas({
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
   const [panel, setPanel] = useState<PanelId | null>(null)
+  // The Claude panel works in this project's folder
+  const claudeOpen = useClaude((s) => s.open)
+  const projectFolder =
+    (
+      nodes.find((n) => n.type === 'code' && (n.data as { folderPath?: string }).folderPath)
+        ?.data as { folderPath?: string } | undefined
+    )?.folderPath ?? null
+  // Point and change can hand a request to Claude: show the panel
+  useEffect(
+    () =>
+      window.oneroof.claude.on('open', () => {
+        setOpen(false)
+        setClaudeOpen(true)
+      }),
+    []
+  )
   const theme = useTheme()
 
   // Ctrl+, opens Settings, like most apps (it works even while typing)
@@ -1039,6 +1057,12 @@ function Canvas({
       <BlockBoundary name="AI">
         <AiDock nodes={nodes} edges={edges} />
       </BlockBoundary>
+      {claudeOpen && (
+        <BlockBoundary name="Claude">
+          {/* One terminal per project: each project has its own Claude */}
+          <ClaudePanel key={projectFolder ?? 'none'} folder={projectFolder} />
+        </BlockBoundary>
+      )}
 
       {setup && (
         <BlockBoundary name="Setup">

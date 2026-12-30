@@ -1,5 +1,24 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
+// What the deploy doctor found (see src/main/deploy-rules.ts)
+type DeployDiagnosis = {
+  id: string
+  title: string
+  explain: string
+  fix?: { kind: string; name?: string }
+  fixLabel?: string
+  where?: string
+  details: string
+}
+
+type ClaudePanelStatus = {
+  found: boolean
+  where?: string
+  running: boolean
+  folder: string | null
+  others: number
+}
+
 type UpdateInfo = {
   state: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error'
   version?: string // the new version (downloading, ready)
@@ -234,6 +253,26 @@ declare global {
         scan: (folderPath: string) => Promise<ProjectScan>
         findExisting: (repoFullName: string) => Promise<ExistingOnline>
       }
+      claude: {
+        status: (folder?: string) => Promise<ClaudePanelStatus>
+        buffer: (folder: string) => Promise<string>
+        start: (
+          folder: string,
+          cols: number,
+          rows: number,
+          prompt?: string
+        ) => Promise<ClaudePanelStatus>
+        stop: (folder: string) => Promise<void>
+        write: (folder: string, data: string) => void
+        resize: (folder: string, cols: number, rows: number) => void
+        prompt: (folder: string, text: string) => Promise<void>
+        installPage: () => Promise<void>
+        // data: { folder, data }; exit: { folder, code }; started and open: { folder }
+        on: (
+          event: 'data' | 'exit' | 'open' | 'started',
+          callback: (payload: unknown) => void
+        ) => () => void
+      }
       updates: {
         get: () => Promise<UpdateInfo & { appVersion: string; packaged: boolean }>
         check: () => Promise<UpdateInfo>
@@ -260,6 +299,25 @@ declare global {
         open: (folderPath: string) => Promise<unknown>
         get: () => Promise<PreviewView | null>
         action: (a: { type: string }) => void
+        // Point and change: draw on the preview; null when cancelled
+        point: () => Promise<
+          | { ok: true; request: string; summary: string; files: string[] }
+          | { ok: false; request: string; error: string }
+          | null
+        >
+        cancelPoint: () => void
+        undoPoint: () => Promise<string[]>
+        pointWith: (next?: 'oneroof' | 'claude') => Promise<'oneroof' | 'claude'>
+        holdAudio: (audio: Uint8Array, mime: string) => Promise<void>
+        onHold: (callback: (on: boolean) => void) => () => void
+        onPointResult: (
+          callback: (
+            r:
+              | { ok: true; request: string; summary: string; files: string[] }
+              | { ok: false; request: string; error: string }
+              | null
+          ) => void
+        ) => () => void
         setRect: (r: { x: number; y: number; width: number; height: number } | null) => void
         setZoom: (factor: number) => void
         setPhone: (on: boolean) => void
@@ -372,7 +430,13 @@ declare global {
           repoFullName: string
           branch?: string
           commitSha?: string
+          folder?: string
         }) => Promise<{ projectId: string; projectName: string; url: string }>
+        diagnosis: (nodeId: string) => Promise<DeployDiagnosis | null>
+        fix: (
+          nodeId: string,
+          value?: string
+        ) => Promise<{ next: 'deploy' | 'push'; done: string; commitMessage?: string }>
         openGithubAccess: () => Promise<void>
         rollback: (projectId: string) => Promise<{ createdAt: number; commitMessage?: string }>
         isBehind: (projectId: string) => Promise<boolean>

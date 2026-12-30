@@ -316,6 +316,69 @@ export async function quickAnswer(
   return res.choices?.[0]?.message?.content ?? null
 }
 
+// A longer answer for code edits (Point and change). Throws a plain message
+// when no AI is set up, so the person knows what to do.
+export async function codeAnswer(system: string, user: string): Promise<string> {
+  const s = loadSettings()
+  const key = readKey(s.provider)
+  if (!key) throw new Error('Add an AI key in Settings → AI to let oneroof make changes')
+  if (!s.model) throw new Error('Choose a model in Settings → AI first')
+  const res = (await callWithRetry(s, key, '/chat/completions', {
+    model: s.model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user }
+    ],
+    temperature: 0.1,
+    max_tokens: 1800, // edits are short; Groq counts this room toward its 8K-a-minute limit
+    ...reasoningOptions(s.model)
+  })) as Completion
+  const text = res.choices?.[0]?.message?.content ?? ''
+  if (!text.trim()) throw new Error('The AI sent an empty answer')
+  return text
+}
+
+// Speech to text for Point and change ("hold Ctrl+Alt and speak"). Uses
+// Whisper on Groq or OpenAI with the person's own key. Returns '' for silence.
+const WHISPER: Partial<Record<ProviderId, { url: string; model: string }>> = {
+  groq: {
+    url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+    model: 'whisper-large-v3-turbo'
+  },
+  openai: { url: 'https://api.openai.com/v1/audio/transcriptions', model: 'whisper-1' }
+}
+
+export async function transcribe(audio: Uint8Array, mime: string): Promise<string> {
+  const s = loadSettings()
+  const whisper = WHISPER[s.provider]
+  if (!whisper) throw new Error('Speaking needs a Groq or OpenAI key in Settings → AI')
+  const key = readKey(s.provider)
+  if (!key) throw new Error('Add an AI key in Settings → AI to speak your changes')
+  const ext = /ogg/.test(mime) ? 'ogg' : /mp4|m4a/.test(mime) ? 'm4a' : 'webm'
+  const form = new FormData()
+  form.append(
+    'file',
+    new Blob([new Uint8Array(audio)], { type: mime || 'audio/webm' }),
+    `speech.${ext}`
+  )
+  form.append('model', whisper.model)
+  form.append('response_format', 'json')
+  const res = await fetch(whisper.url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    body: form,
+    signal: AbortSignal.timeout(30_000)
+  })
+  const data = (await res.json().catch(() => ({}))) as {
+    text?: string
+    error?: { message?: string }
+  }
+  if (!res.ok) throw new Error(data.error?.message ?? `Speech to text failed (${res.status})`)
+  const text = (data.text ?? '').trim()
+  // Whisper invents these on near-silence
+  return /^(thank you\.?|thanks for watching!?|you|\.|bye\.?)$/i.test(text) ? '' : text
+}
+
 // ───────────── IPC ─────────────
 
 export function registerAiIpc(): void {

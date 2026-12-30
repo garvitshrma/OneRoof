@@ -108,6 +108,16 @@ export const SparkIcon = ({ size = 16 }: P): React.JSX.Element =>
     <path d="M8 1.5c.6 3.4 1.9 4.9 5.5 5.5-3.6.6-4.9 2.1-5.5 5.5-.6-3.4-1.9-4.9-5.5-5.5 3.6-.6 4.9-2.1 5.5-5.5z" />
   )
 
+// An eye: Claude, with eyes on the preview
+export const EyeIcon = ({ size = 16 }: P): React.JSX.Element =>
+  svg(
+    size,
+    <>
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </>
+  )
+
 // ─── Settings sections ───
 export const SlidersIcon = ({ size = 16 }: P): React.JSX.Element =>
   svg(

@@ -193,11 +193,15 @@ export const vercelDeploy = defineCommand({
     if (!data.projectName) throw new Error('Give the Vercel block a project name first')
 
     const commit = i.branch && i.commitSha ? { branch: i.branch, commitSha: i.commitSha } : {}
+    // The folder lets the deploy doctor look at the project's files if it fails
+    const code = upstream(ctx, gh.node.id, 'code')
+    const folder = (code?.node.data as { folderPath?: string } | undefined)?.folderPath
     const result = await work(v.id, 'Starting…', () =>
       window.oneroof.vercel.deploy({
         nodeId: v.id,
         projectName: data.projectName!,
         repoFullName,
+        folder,
         ...commit
       })
     )

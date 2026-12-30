@@ -12,6 +12,12 @@ files:
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  # node-pty: only what Windows needs (no debug files or other systems' builds)
+  - '!node_modules/node-pty/prebuilds/darwin-*/**'
+  - '!node_modules/node-pty/**/*.pdb'
+  - '!node_modules/node-pty/{src,deps,scripts,typings}/**'
+  # xterm is already bundled into the window's code
+  - '!node_modules/@xterm/**'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 # oneroof is in English: ship only Chromium's English strings (saves ~45 MB)
 electronLanguages:
@@ -20,6 +26,8 @@ electronLanguages:
 compression: maximum
 asarUnpack:
   - resources/**
+  # node-pty (the Claude panel's terminal) is native code: it must sit outside the archive
+  - node_modules/node-pty/**
 win:
   executableName: oneroof
   icon: build/icon.ico

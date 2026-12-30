@@ -80,6 +80,117 @@ export default function PreviewPane({
   useEffect(() => () => window.oneroof.preview.setRect(null), [])
 
   const act = (type: string): void => window.oneroof.preview.action({ type })
+
+  // Point and change: draw around part of the site, say what should change
+  const [pointing, setPointing] = useState(false)
+  const [pointNote, setPointNote] = useState<string | null>(null)
+  const [canUndo, setCanUndo] = useState(false)
+  // Who makes the change: oneroof's AI (quick) or Claude (bigger changes)
+  const [withAi, setWithAi] = useState<'oneroof' | 'claude'>('oneroof')
+  useEffect(() => {
+    window.oneroof.preview
+      .pointWith()
+      .then(setWithAi)
+      .catch(() => {})
+  }, [])
+  const switchAi = (): void => {
+    const next = withAi === 'claude' ? 'oneroof' : 'claude'
+    setWithAi(next)
+    void window.oneroof.preview.pointWith(next)
+  }
+  async function point(): Promise<void> {
+    if (pointing) {
+      window.oneroof.preview.cancelPoint()
+      return
+    }
+    setPointing(true)
+    setPointNote(null)
+    setCanUndo(false)
+    try {
+      showResult(await window.oneroof.preview.point())
+    } catch {
+      setPointNote("Couldn't start drawing. Reload the preview and try again.")
+    } finally {
+      setPointing(false)
+    }
+  }
+  type Result = Awaited<ReturnType<typeof window.oneroof.preview.point>>
+  function showResult(r: Result): void {
+    if (r?.ok && r.files.length) {
+      setPointNote(`${r.summary} (${r.files.join(', ')})`)
+      setCanUndo(true)
+    } else if (r?.ok) setPointNote(r.summary)
+    else if (r) setPointNote(r.error)
+  }
+
+  // Hold Ctrl+Alt: record the voice while drawing; letting go sends it
+  const recorder = useRef<MediaRecorder | null>(null)
+  const [listening, setListening] = useState(false)
+  useEffect(() => {
+    const stopHold = window.oneroof.preview.onHold(async (on) => {
+      if (on) {
+        setPointing(true)
+        setPointNote(null)
+        setCanUndo(false)
+        setListening(true)
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+          const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : 'audio/webm'
+          const rec = new MediaRecorder(stream, { mimeType: mime })
+          const chunks: Blob[] = []
+          rec.ondataavailable = (e) => e.data.size && chunks.push(e.data)
+          rec.onstop = async () => {
+            stream.getTracks().forEach((t) => t.stop())
+            const blob = new Blob(chunks, { type: mime })
+            await window.oneroof.preview.holdAudio(new Uint8Array(await blob.arrayBuffer()), mime)
+          }
+          rec.start(250)
+          recorder.current = rec
+        } catch {
+          // No microphone (or not allowed): drawing and typing still work
+          recorder.current = null
+          setPointNote("Couldn't use the microphone. Type what to change instead")
+        }
+      } else {
+        setListening(false)
+        const rec = recorder.current
+        recorder.current = null
+        if (rec && rec.state !== 'inactive') rec.stop()
+        else void window.oneroof.preview.holdAudio(new Uint8Array(0), 'audio/webm')
+      }
+    })
+    const stopResult = window.oneroof.preview.onPointResult((r) => {
+      setPointing(false)
+      setListening(false)
+      if (r?.ok) {
+        setPointNote(`${r.summary} (${r.files.join(', ')})`)
+        setCanUndo(true)
+      } else if (r) setPointNote(r.error)
+    })
+    return () => {
+      stopHold()
+      stopResult()
+    }
+  }, [])
+
+  async function undo(): Promise<void> {
+    const files = await window.oneroof.preview.undoPoint()
+    setCanUndo(false)
+    setPointNote(files.length ? 'Undone: back to how it was' : 'Nothing to undo')
+  }
+  useEffect(() => {
+    if (!pointNote) return
+    const t = setTimeout(
+      () => {
+        setPointNote(null)
+        setCanUndo(false)
+      },
+      canUndo ? 20_000 : 6000
+    )
+    return () => clearTimeout(t)
+  }, [pointNote, canUndo])
   const busy = !!s && ['idle', 'installing-node', 'installing', 'starting'].includes(s.status)
 
   return (
@@ -92,13 +203,48 @@ export default function PreviewPane({
           <strong>{s?.name ?? 'Preview'}</strong>
           <span className={`qpv-status is-${s?.status ?? 'idle'}`}>
             <i />
-            {live
-              ? s!.url!.replace(/^https?:\/\//, '').replace(/\/$/, '')
-              : LABEL[s?.status ?? 'idle']}
+            {listening
+              ? 'Listening… draw, speak, then let go of Ctrl+Alt'
+              : pointNote
+                ? pointNote
+                : pointing
+                  ? 'Draw around it, then say what to change'
+                  : live
+                    ? s!.url!.replace(/^https?:\/\//, '').replace(/\/$/, '')
+                    : LABEL[s?.status ?? 'idle']}
           </span>
         </span>
+        {canUndo && (
+          <button className="qpv-undo" onClick={() => void undo()} title="Put the files back">
+            Undo
+          </button>
+        )}
         {live && (
           <>
+            <button
+              className={`qpv-with${withAi === 'claude' ? ' is-claude' : ''}`}
+              onClick={switchAi}
+              title={
+                withAi === 'claude'
+                  ? 'Changes go to Claude in oneroof (good for bigger changes). Click for oneroof AI.'
+                  : "oneroof's AI makes quick changes. Click to send them to Claude instead."
+              }
+            >
+              {withAi === 'claude' ? 'Claude' : 'oneroof AI'}
+            </button>
+            <button
+              className={`qpv-icon qpv-point${pointing ? ' is-on' : ''}`}
+              onClick={() => void point()}
+              aria-pressed={pointing}
+              aria-label={pointing ? 'Stop drawing' : 'Point at something to change'}
+              title={
+                pointing
+                  ? 'Stop drawing (Esc)'
+                  : 'Point and change: circle something and say what to change'
+              }
+            >
+              <Icon d="M2.6 9.6c-.7-2.6 1-5.6 4-6.4 3-.8 5.6.6 5.9 2.9.3 2.3-1.9 4.5-4.8 4.9-1.2.2-2.3 0-3.1-.5M5.4 10.6 3.8 12.6" />
+            </button>
             <button
               className="qpv-icon"
               onClick={() => act('reload')}

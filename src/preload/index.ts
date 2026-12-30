@@ -52,6 +52,29 @@ const api = {
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
   // oneroof's own updates (see src/main/updater.ts)
+  // The Claude panel: the person's own Claude Code, running in their project
+  claude: {
+    // Every call names the project: each project has its own Claude
+    status: (folder?: string) => ipcRenderer.invoke('claude:status', folder),
+    buffer: (folder: string) => ipcRenderer.invoke('claude:buffer', folder),
+    start: (folder: string, cols: number, rows: number, prompt?: string) =>
+      ipcRenderer.invoke('claude:start', folder, cols, rows, prompt),
+    stop: (folder: string) => ipcRenderer.invoke('claude:stop', folder),
+    write: (folder: string, data: string) => ipcRenderer.send('claude:write', folder, data),
+    resize: (folder: string, cols: number, rows: number) =>
+      ipcRenderer.send('claude:resize', folder, cols, rows),
+    prompt: (folder: string, text: string) => ipcRenderer.invoke('claude:prompt', folder, text),
+    installPage: () => ipcRenderer.invoke('claude:install-page'),
+    on: (
+      event: 'data' | 'exit' | 'open' | 'started',
+      callback: (payload: unknown) => void
+    ): (() => void) => {
+      const channel = `claude:${event}`
+      const listener = (_e: Electron.IpcRendererEvent, payload: unknown): void => callback(payload)
+      ipcRenderer.on(channel, listener)
+      return () => ipcRenderer.removeListener(channel, listener)
+    }
+  },
   updates: {
     get: () => ipcRenderer.invoke('update:get'),
     check: () => ipcRenderer.invoke('update:check'),
@@ -82,6 +105,25 @@ const api = {
     open: (folderPath: string) => ipcRenderer.invoke('preview:open', folderPath),
     get: () => ipcRenderer.invoke('preview:get'),
     action: (a: { type: string }) => ipcRenderer.send('preview:action', a),
+    point: () => ipcRenderer.invoke('preview:point'),
+    // Who makes the change: 'oneroof' (its own AI) or 'claude' (the Claude panel). No argument: just read it
+    pointWith: (next?: 'oneroof' | 'claude') => ipcRenderer.invoke('preview:point-with', next),
+    cancelPoint: () => ipcRenderer.send('preview:point-cancel'),
+    undoPoint: () => ipcRenderer.invoke('preview:point-undo'),
+    holdAudio: (audio: Uint8Array, mime: string) =>
+      ipcRenderer.invoke('preview:hold-audio', audio, mime),
+    // Ctrl+Alt pressed (true) or let go (false) over the preview
+    onHold: (callback: (on: boolean) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, on: boolean): void => callback(on)
+      ipcRenderer.on('preview:hold', listener)
+      return () => ipcRenderer.removeListener('preview:hold', listener)
+    },
+    // A change made after holding Ctrl+Alt (null if cancelled)
+    onPointResult: (callback: (r: unknown) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, r: unknown): void => callback(r)
+      ipcRenderer.on('preview:point-result', listener)
+      return () => ipcRenderer.removeListener('preview:point-result', listener)
+    },
     // Where the page goes inside the quick tab (null hides it)
     setRect: (r: { x: number; y: number; width: number; height: number } | null) =>
       ipcRenderer.send('preview:rect', r),
@@ -198,6 +240,9 @@ const api = {
     cancelSignIn: () => ipcRenderer.invoke('vercel:cancel-sign-in'),
     signOut: () => ipcRenderer.invoke('vercel:sign-out'),
     deploy: (request: unknown) => ipcRenderer.invoke('vercel:deploy', request),
+    // The deploy doctor: why the last deploy of a block failed, and its fix
+    diagnosis: (nodeId: string) => ipcRenderer.invoke('doctor:get', nodeId),
+    fix: (nodeId: string, value?: string) => ipcRenderer.invoke('doctor:fix', nodeId, value),
     openGithubAccess: () => ipcRenderer.invoke('vercel:open-github-access'),
     rollback: (projectId: string) => ipcRenderer.invoke('vercel:rollback', projectId),
     findForRepo: (repoFullName: string) => ipcRenderer.invoke('vercel:find-for-repo', repoFullName),

@@ -1,3 +1,13 @@
+import {
+  cancelPoint,
+  copySelection,
+  pageCall,
+  pageNote,
+  pointAndAsk,
+  type PointSelection
+} from './point'
+import { transcribe } from './ai'
+import { applyWithAi, canUndo, undoLast } from './point-edit'
 import { app, BrowserWindow, ipcMain, shell, WebContentsView } from 'electron'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { createReadStream, existsSync, readFileSync, statSync, watch, type FSWatcher } from 'fs'
@@ -5,7 +15,11 @@ import { createServer, get as httpGet, type Server, type ServerResponse } from '
 import { createServer as netServer } from 'net'
 import { basename, extname, join, normalize, resolve, sep } from 'path'
 import { isPickedFolder } from './folders'
+import { sourceLabelsConfig, sourceLabelsFailed } from './source-labels'
 import { envFor, findNode, installNode, type NodeRuntime } from './runtime'
+import { askClaude } from './claude-panel'
+import { mainWindowRef } from './quick'
+import { writeJsonAtomic } from './storage'
 
 // Live preview: oneroof runs the project on this computer and shows it inside
 // the quick tab, which grows into a bigger panel for it, so you can watch it
@@ -143,6 +157,9 @@ class Run {
     if (/\bvite\b/.test(script) && !/--host\b/.test(script)) extra.push('--host', '127.0.0.1')
     else if (/\bnext\s+dev\b/.test(script) && !/(-H|--hostname)\b/.test(script))
       extra.push('--hostname', '127.0.0.1')
+    // Vite + JSX: mark each tag with its file and line, for Point and change
+    const labels = mode === 'dev' ? sourceLabelsConfig(folder, script) : null
+    if (labels) extra.push('--config', labels)
     const child = spawn(
       node.node,
       [node.npmCli, 'run', mode, ...(extra.length ? ['--', ...extra] : [])],
@@ -181,6 +198,12 @@ class Run {
           this.line(`This project is already running at ${other}, so oneroof shows that one.`)
           return this.ready(other)
         }
+      }
+      // Didn't start with source labels? Run it the normal way instead
+      if (labels && this.state.status !== 'running') {
+        sourceLabelsFailed(folder)
+        this.line('oneroof starts the project again without source labels.')
+        return this.startNode(node, mode)
       }
       if (this.state.status === 'running') {
         this.set({
@@ -532,6 +555,98 @@ export function attachPreviewHost(win: BrowserWindow, open: (folder: string) => 
   opener = open
   site = null
   shownUrl = null
+  holdKeys(win.webContents) // Ctrl+Alt works with the bar focused too
+}
+
+// ───── Point and change ─────
+
+function send(channel: string, data: unknown): void {
+  if (alive(host)) host.webContents.send(channel, data)
+}
+
+type ChangeResult =
+  | { ok: true; request: string; summary: string; files: string[] }
+  | { ok: false; request: string; error: string }
+
+// Who makes Point and change edits: oneroof's own AI, or the person's Claude Code
+type PointWith = 'oneroof' | 'claude'
+const pointWithFile = (): string => join(app.getPath('userData'), 'point-with.json')
+function loadPointWith(): PointWith {
+  try {
+    return JSON.parse(readFileSync(pointWithFile(), 'utf8')).with === 'claude'
+      ? 'claude'
+      : 'oneroof'
+  } catch {
+    return 'oneroof'
+  }
+}
+let pointWith: PointWith | null = null
+const getPointWith = (): PointWith => (pointWith ??= loadPointWith())
+
+// oneroof's own AI makes the change; if it can't, the request is copied for another AI
+async function makeChange(wc: Electron.WebContents, s: PointSelection): Promise<ChangeResult> {
+  if (getPointWith() === 'claude' && s.folder) {
+    try {
+      askClaude(s.folder, s.request)
+      const win = mainWindowRef()
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      void pageNote(wc, 'Sent to Claude. Watch it work in oneroof.', true)
+      return { ok: true, request: s.request, summary: 'Sent to Claude in oneroof', files: [] }
+    } catch (err) {
+      const why = (err as Error).message
+      void pageNote(wc, `${why}.`, true)
+      return { ok: false, request: s.request, error: why }
+    }
+  }
+  void pageNote(wc, 'Making the change…', false)
+  try {
+    const r = await applyWithAi(s)
+    void pageNote(wc, `Done: ${r.summary}`, true)
+    return { ok: true, request: s.request, summary: r.summary, files: r.files }
+  } catch (err) {
+    copySelection(s)
+    const why = (err as Error).message
+    void pageNote(wc, `${why}. The request is copied: paste it into Claude or Cursor.`, true)
+    return { ok: false, request: s.request, error: why }
+  }
+}
+
+// Holding Ctrl+Alt (both, nothing else) starts drawing with the microphone on;
+// letting go ends the recording. Seen before the page gets the keys.
+let holding = false
+function holdKeys(wc: Electron.WebContents): void {
+  wc.on('before-input-event', (_e, input) => {
+    const modifier = input.key === 'Control' || input.key === 'Alt'
+    if (
+      input.type === 'keyDown' &&
+      modifier &&
+      input.control &&
+      input.alt &&
+      !input.shift &&
+      !input.meta
+    ) {
+      if (!holding && !input.isAutoRepeat) startHold()
+    } else if (input.type === 'keyUp' && modifier && holding) {
+      holding = false
+      send('preview:hold', false) // the bar stops recording and sends the audio
+    }
+  })
+}
+
+function startHold(): void {
+  const wc = site?.webContents
+  if (!wc || !viewState()?.url || !alive(host)) return
+  holding = true
+  send('preview:hold', true) // the bar starts recording
+  wc.focus()
+  void pointAndAsk(wc, zoom, current, true).then(async (s) => {
+    const result = s ? await makeChange(wc, s) : null
+    send('preview:point-result', result)
+  })
 }
 
 function viewState(): PreviewState | null {
@@ -569,6 +684,7 @@ function ensureSite(): WebContentsView | null {
   view.setVisible(false)
   host.contentView.addChildView(view)
   const wc = view.webContents
+  holdKeys(wc)
   // Links that leave the project open in the normal browser
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
@@ -707,6 +823,63 @@ export function registerPreviewIpc(): void {
     phone = on === true
     void applyPhoneStyle()
   })
+  // Point and change: draw on the preview, say what should change
+  ipcMain.handle('preview:point', async (e) => {
+    if (!alive(host) || e.sender !== host.webContents) return null
+    const wc = site?.webContents
+    if (!wc || !viewState()?.url) throw new Error('Start the preview first')
+    wc.focus()
+    const s = await pointAndAsk(wc, zoom, current)
+    return s ? makeChange(wc, s) : null
+  })
+
+  // The same while holding Ctrl+Alt: the bar records what's said, the page draws
+  ipcMain.handle('preview:hold-audio', async (e, audio: unknown, mime: unknown) => {
+    if (!alive(host) || e.sender !== host.webContents) return
+    const wc = site?.webContents
+    if (!wc) return
+    const bytes = audio instanceof Uint8Array ? audio : null
+    let text = ''
+    let problem = ''
+    if (bytes && bytes.length > 2000) {
+      void pageCall(wc, 'transcribing()')
+      try {
+        text = await transcribe(bytes, String(mime ?? 'audio/webm'))
+      } catch (err) {
+        problem = (err as Error).message
+      }
+    }
+    const said = await pageCall(wc, `submit(${JSON.stringify(text)})`)
+    if (said === 'no-circle') {
+      await cancelPoint()
+      send('preview:point-result', {
+        ok: false,
+        request: text,
+        error: 'Draw around something while you hold Ctrl+Alt'
+      })
+    } else if (problem && said === 'typing') {
+      send('preview:point-result', { ok: false, request: '', error: `${problem}. Type it instead` })
+    }
+  })
+  ipcMain.handle('preview:point-undo', (e) => {
+    if (!alive(host) || e.sender !== host.webContents) return []
+    // The dev server notices the restored files and refreshes the page itself,
+    // like it does for the change. A forced reload on top raced it (white page).
+    return undoLast()
+  })
+  ipcMain.handle('preview:point-can-undo', () => canUndo())
+  ipcMain.handle('preview:point-with', (_e, next: unknown) => {
+    if (next === 'oneroof' || next === 'claude') {
+      pointWith = next
+      writeJsonAtomic(pointWithFile(), { with: next })
+    }
+    return getPointWith()
+  })
+  ipcMain.on('preview:point-cancel', (e) => {
+    if (!alive(host) || e.sender !== host.webContents) return
+    void cancelPoint()
+  })
+
   ipcMain.on('preview:action', (e, a: { type?: unknown }) => {
     if (!alive(host) || e.sender !== host.webContents) return
     const run = current ? runs.get(current) : undefined

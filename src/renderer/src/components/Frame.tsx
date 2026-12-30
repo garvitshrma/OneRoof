@@ -5,9 +5,11 @@ import { MODES, setOpen, useAi } from '../stores/ai'
 import Logo from './Logo'
 import type { ProjectsApi } from '../App'
 import { useRuns } from '../stores/runs'
+import { setClaudeOpen, useClaude } from '../stores/claude'
 import {
   ActivityIcon,
   CanvasIcon,
+  EyeIcon,
   GearIcon,
   PlusIcon,
   ProjectsIcon,
@@ -78,6 +80,7 @@ export function TopBar({
 }): React.JSX.Element {
   useSyncExternalStore(cmd.subscribe, cmd.historyVersion)
   const aiOpen = useAi((s) => s.open)
+  const claudeOpen = useClaude((s) => s.open)
   const saveText = { saved: 'Saved', saving: 'Saving…', error: "Couldn't save" }[saveState]
 
   return (
@@ -164,6 +167,17 @@ export function TopBar({
           aria-expanded={menuOpen}
         >
           <PlusIcon /> Add block
+        </button>
+        <button
+          className={`bar-btn bar-btn--ai${claudeOpen ? ' is-on' : ''}`}
+          onClick={() => {
+            if (!claudeOpen) setOpen(false) // one side panel at a time
+            setClaudeOpen(!claudeOpen)
+          }}
+          aria-pressed={claudeOpen}
+          data-tip="Your Claude Code, with eyes on the preview"
+        >
+          <EyeIcon /> Claude
         </button>
         <button
           className={`bar-btn bar-btn--ai${aiOpen ? ' is-on' : ''}`}

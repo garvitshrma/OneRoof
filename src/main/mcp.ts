@@ -13,6 +13,8 @@ import { scanProject } from './scan'
 import { addToClaudeCode, claudeCodeStatus } from './claude-code'
 import { addToEditor, editorStatus, type DesktopEditor } from './editor-config'
 import { openPreview, previewState, waitForPreview, type PreviewState } from './preview'
+import { latestSelection, selectionPrompt } from './point'
+import { lookAtPreview, selectionImage } from './preview-look'
 
 // oneroof as an MCP server: Claude, Cursor and Claude Code can list projects,
 // check them and put them online. AI editors start a small bridge program
@@ -166,7 +168,20 @@ type Tool = {
   name: string
   description: string
   inputSchema: Record<string, unknown>
-  run: (args: Record<string, unknown>, client: string) => Promise<string>
+  run: (args: Record<string, unknown>, client: string) => Promise<string | ToolOutput>
+}
+
+// A tool can send pictures too: AI editors look at them like a screenshot
+type ToolImage = { data: string; mimeType: string }
+type ToolOutput = { text: string; images?: ToolImage[] }
+
+function ago(at: number): string {
+  const s = Math.round((Date.now() - at) / 1000)
+  if (s < 60) return 'just now'
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} minute${m === 1 ? '' : 's'} ago`
+  const h = Math.round(m / 60)
+  return `${h} hour${h === 1 ? '' : 's'} ago`
 }
 
 const projectArg = {
@@ -443,6 +458,79 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: 'get_selection',
+    description:
+      'Get what the user last circled in oneroof\'s live preview with Point and change: their request in their own words, a picture of the area, and the page elements inside the circle with their text, styles and (when known) source file and line. Use it when the user says things like "this", "the thing I circled" or "what I pointed at".',
+    inputSchema: { type: 'object', properties: {} },
+    run: async () => {
+      const s = latestSelection()
+      if (!s)
+        return "The user hasn't circled anything yet. Ask them to press Point in oneroof's preview (or hold Ctrl+Alt over it) and circle what they mean."
+      const pic = s.imagePath ? selectionImage(s.imagePath) : null
+      const text = [
+        `Circled ${ago(s.at)}.`,
+        selectionPrompt(s).replace(
+          /^Picture of the area I circled: .*$/m,
+          pic ? 'The picture of the area I circled is attached.' : ''
+        )
+      ].join('\n')
+      return { text, images: pic ? [pic] : [] }
+    }
+  },
+  {
+    name: 'look_at_preview',
+    description:
+      "Take a picture of the project running in oneroof's preview, the way a visitor sees it, so you can check how a change looks. Pick the device width, and optionally a piece of text or a CSS selector to zoom in on, or a part of the page. Call it after a visual change to check your work, and fix what looks wrong before telling the user you're done. Pictures use some of the user's AI plan, so zoom in with find when you can.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: projectArg,
+        device: {
+          type: 'string',
+          enum: ['desktop', 'phone'],
+          description: 'Default desktop (1280px wide)'
+        },
+        find: {
+          type: 'string',
+          description:
+            'Text on the page or a CSS selector to zoom in on, like "Pricing" or "#signup"'
+        },
+        part: {
+          type: 'string',
+          enum: ['top', 'middle', 'bottom', 'whole'],
+          description: 'Default top'
+        }
+      }
+    },
+    run: async (a) => {
+      const p = a.project ? await findProject(a.project) : null
+      let s = previewState(p?.folderPath)
+      if (!s && p?.folderPath) {
+        await openPreview(p.folderPath)
+        s = await waitForPreview(p.folderPath, 45_000)
+      }
+      if (!s) return 'No preview is open. Use open_preview first.'
+      if (s.status !== 'running' || !s.url) return describePreview(s, p?.title ?? s.name)
+      const part = typeof a.part === 'string' ? a.part : 'top'
+      const look = await lookAtPreview({
+        url: s.url,
+        device: a.device === 'phone' ? 'phone' : 'desktop',
+        find: typeof a.find === 'string' ? a.find : undefined,
+        scroll: part === 'middle' || part === 'bottom' ? part : 'top',
+        wholePage: part === 'whole'
+      })
+      const text = [
+        look.note,
+        look.errors.length
+          ? `Errors the page printed while loading:\n${look.errors.join('\n')}`
+          : null
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      return { text, images: [look.image] }
+    }
+  },
+  {
     name: 'rollback',
     description:
       "Put the previous working version of a project's website (Vercel) or backend (Render) back online. The next put_online makes the newest live again. The user approves this in oneroof.",
@@ -549,7 +637,7 @@ async function handle(
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'oneroof', version: app.getVersion() },
         instructions:
-          "oneroof puts projects online: code on GitHub, websites on Vercel, backends on Render, using the user's own accounts. Use list_projects first. put_online saves and deploys (or updates) a project; add_project puts a new folder online. While you build or edit a website, call open_preview so the user can watch it live in oneroof, and get_preview to check for errors after each change. Changes online need the user's approval in oneroof."
+          "oneroof puts projects online: code on GitHub, websites on Vercel, backends on Render, using the user's own accounts. Use list_projects first. put_online saves and deploys (or updates) a project; add_project puts a new folder online. While you build or edit a website, call open_preview so the user can watch it live in oneroof, get_preview to check for errors after each change, and look_at_preview to see how it looks before you say you're done. When the user talks about something they circled or pointed at, call get_selection. Changes online need the user's approval in oneroof."
       })
     }
     case 'ping':
@@ -568,8 +656,14 @@ async function handle(
       if (!tool) return rpcError(msg.id, -32602, `Unknown tool: ${String(name)}`)
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>
       try {
-        const text = await tool.run(args, client)
-        return rpcResult(msg.id, { content: [{ type: 'text', text }] })
+        const out = await tool.run(args, client)
+        const o: ToolOutput = typeof out === 'string' ? { text: out } : out
+        return rpcResult(msg.id, {
+          content: [
+            { type: 'text', text: o.text },
+            ...(o.images ?? []).map((i) => ({ type: 'image', data: i.data, mimeType: i.mimeType }))
+          ]
+        })
       } catch (err) {
         const text = err instanceof Error ? err.message : 'Something went wrong'
         return rpcResult(msg.id, { content: [{ type: 'text', text }], isError: true })
@@ -703,6 +797,28 @@ const publicState = (): {
   configs: editorConfigs(),
   packaged: app.isPackaged
 })
+
+// How an AI editor starts oneroof's bridge (used by the Claude panel)
+export function mcpBridgeServer(): {
+  command: string
+  args: string[]
+  env: Record<string, string>
+} {
+  return {
+    command: process.execPath,
+    args: [bridgePath(), app.getPath('userData')],
+    env: { ELECTRON_RUN_AS_NODE: '1' }
+  }
+}
+
+// The Claude panel needs the endpoint running. It stays on this computer and
+// keeps asking before anything that changes something online.
+export function turnOnMcp(): void {
+  if (config.enabled && server) return
+  config = { ...config, enabled: true }
+  saveConfig()
+  start()
+}
 
 export function setupMcp(): void {
   config = loadConfig()

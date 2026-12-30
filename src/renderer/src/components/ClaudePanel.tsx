@@ -1,0 +1,388 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+import { setClaudeOpen } from '../stores/claude'
+import { useTheme } from '../theme'
+
+// The Claude panel: the person's own Claude Code, in their project folder,
+// drawn inside oneroof's colours. oneroof adds the frame (header, status,
+// starter buttons); Claude Code's own screen inside is shown as it is.
+
+type Status = Awaited<ReturnType<typeof window.oneroof.claude.status>>
+
+const STARTERS = [
+  {
+    label: 'Explain this project',
+    prompt:
+      'Explain what this project is and how it is put together, in plain words for someone new to code.'
+  },
+  {
+    label: 'Fix the errors',
+    prompt:
+      'Use get_preview to read the errors from my running site, fix them, and check the result with look_at_preview.'
+  },
+  {
+    label: 'Make my site look better',
+    prompt:
+      'Use look_at_preview to look at my site on desktop and phone, then suggest three improvements I can say yes or no to. Do not change anything yet.'
+  }
+]
+
+// The same folder, however it's written (Windows ignores case and slash direction)
+const sameFolder = (a: unknown, b: string | null): boolean => {
+  if (typeof a !== 'string' || !b) return false
+  const n = (p: string): string => p.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+  return n(a) === n(b)
+}
+const folderOf = (payload: unknown): unknown =>
+  payload && typeof payload === 'object' ? (payload as { folder?: unknown }).folder : undefined
+
+const FONT = "'Recursive Mono Casual', 'Cascadia Mono', Consolas, monospace"
+
+const css = (name: string): string =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+
+// Terminal colours from oneroof's own theme, so it doesn't look like a separate program
+function termTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
+  const light = document.documentElement.dataset.theme === 'light'
+  return {
+    background: css('--well') || (light ? '#ffffff' : '#111113'),
+    foreground: css('--ink') || (light ? '#1d1d22' : '#ececee'),
+    cursor: css('--blue') || '#8fb4ff',
+    cursorAccent: css('--well') || '#111113',
+    selectionBackground: light ? 'rgba(80,120,220,0.25)' : 'rgba(143,180,255,0.28)',
+    black: light ? '#1d1d22' : '#2a2a2f',
+    brightBlack: css('--ink-faint') || '#6b6b72',
+    white: light ? '#6b6b72' : '#d9d9de',
+    brightWhite: light ? '#1d1d22' : '#ffffff',
+    blue: css('--blue') || '#8fb4ff',
+    brightBlue: css('--blue-hi') || '#b9d0ff',
+    green: css('--ok') || '#5fd38d',
+    brightGreen: '#8be3ad',
+    red: css('--error') || '#ff8a80',
+    brightRed: '#ffb3ab',
+    yellow: light ? '#b07d00' : '#f2c46b',
+    brightYellow: light ? '#8a6200' : '#ffd98f',
+    magenta: light ? '#7a5cff' : '#b4a6ff',
+    brightMagenta: '#d0c6ff',
+    cyan: light ? '#1f8fb5' : '#8fd1f5',
+    brightCyan: '#bfe6fa'
+  }
+}
+
+export default function ClaudePanel({ folder }: { folder: string | null }): React.JSX.Element {
+  const host = useRef<HTMLDivElement>(null)
+  const term = useRef<Terminal | null>(null)
+  const fit = useRef<FitAddon | null>(null)
+  const [status, setStatus] = useState<Status | null>(null)
+  const [working, setWorking] = useState(false)
+  const [ended, setEnded] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
+  const lastKey = useRef(0)
+  const quiet = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const theme = useTheme()
+
+  const refresh = useCallback(() => {
+    window.oneroof.claude
+      .status(folder ?? undefined)
+      .then(setStatus)
+      .catch(() => {})
+  }, [folder])
+
+  // The terminal: made once, kept while the panel is open
+  useEffect(() => {
+    if (!host.current) return
+    const t = new Terminal({
+      fontFamily: FONT,
+      fontSize: 13,
+      fontWeight: 400,
+      fontWeightBold: 700,
+      lineHeight: 1.3,
+      cursorBlink: true,
+      scrollback: 5000,
+      allowTransparency: false,
+      theme: termTheme()
+    })
+    const f = new FitAddon()
+    t.loadAddon(f)
+    t.open(host.current)
+    term.current = t
+    fit.current = f
+    // Ctrl+C copies when text is selected (otherwise it stops Claude, as usual);
+    // Ctrl+V pastes like everywhere else
+    t.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown') return true
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'c' && t.hasSelection()) {
+        void navigator.clipboard.writeText(t.getSelection())
+        t.clearSelection()
+        return false
+      }
+      if (mod && e.key.toLowerCase() === 'v') return false // the browser's paste event handles it
+      return true
+    })
+    const typed = t.onData((d) => {
+      lastKey.current = Date.now()
+      if (folder) window.oneroof.claude.write(folder, d)
+    })
+    const resize = (): void => {
+      try {
+        f.fit()
+        if (folder) window.oneroof.claude.resize(folder, t.cols, t.rows)
+      } catch {
+        /* not visible yet */
+      }
+    }
+    const ro = new ResizeObserver(resize)
+    ro.observe(host.current)
+    resize()
+    // Measure the letters again once the font has loaded
+    void document.fonts.load(`13px ${FONT}`).then(() => {
+      if (term.current !== t) return
+      t.options.fontFamily = FONT
+      resize()
+    })
+    // What this project's Claude did while the panel was closed (or another project showed)
+    if (folder) {
+      window.oneroof.claude
+        .buffer(folder)
+        .then((b) => b && t.write(b))
+        .catch(() => {})
+    }
+    // Only this project's Claude: the others keep running out of sight
+    const offData = window.oneroof.claude.on('data', (p) => {
+      if (!sameFolder(folderOf(p), folder)) return
+      t.write(String((p as { data?: unknown }).data ?? ''))
+      // Output that isn't just the echo of typing means Claude is working
+      if (Date.now() - lastKey.current > 500) {
+        setWorking(true)
+        if (quiet.current) clearTimeout(quiet.current)
+        quiet.current = setTimeout(() => setWorking(false), 1400)
+      }
+    })
+    const offExit = window.oneroof.claude.on('exit', (p) => {
+      if (!sameFolder(folderOf(p), folder)) return
+      setEnded(true)
+      setWorking(false)
+      refresh()
+    })
+    const offStart = window.oneroof.claude.on('started', (p) => {
+      if (!sameFolder(folderOf(p), folder)) return
+      setEnded(false)
+      refresh()
+    })
+    refresh()
+    return () => {
+      ro.disconnect()
+      typed.dispose()
+      offData()
+      offExit()
+      offStart()
+      t.dispose()
+      term.current = null
+    }
+  }, [refresh, folder])
+
+  // Follow oneroof's light and dark themes
+  useEffect(() => {
+    if (term.current) term.current.options.theme = termTheme()
+  }, [theme])
+
+  const start = useCallback(
+    async (prompt?: string) => {
+      if (!folder) return
+      setProblem(null)
+      const t = term.current
+      if (t && !status?.running) t.clear()
+      try {
+        if (status?.running && status.folder && prompt) {
+          await window.oneroof.claude.prompt(folder, prompt)
+        } else {
+          const s = await window.oneroof.claude.start(folder, t?.cols ?? 100, t?.rows ?? 30, prompt)
+          setStatus(s)
+        }
+        setEnded(false)
+        if (box.current) box.current.focus()
+        else t?.focus()
+      } catch (err) {
+        setProblem(
+          err instanceof Error
+            ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+            : 'Claude did not start'
+        )
+      }
+    },
+    [folder, status]
+  )
+
+  // Opening the panel for a project starts Claude there
+  useEffect(() => {
+    if (!(status && status.found && !status.running && folder && !ended)) return
+    const t = setTimeout(() => void start(), 0) // after this render
+    return () => clearTimeout(t)
+    // start once per folder and status change, not on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status?.found, status?.running, folder])
+
+  // oneroof's own message box: the person types here, it goes to Claude
+  const sendDraft = (): void => {
+    const text = draft.trim()
+    if (!text || !folder) return
+    setDraft('')
+    void start(text)
+  }
+
+  const name = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : null
+  const state = !status
+    ? 'Checking…'
+    : !status.found
+      ? 'Not installed'
+      : ended
+        ? 'Stopped'
+        : !status.running
+          ? 'Starting…'
+          : working
+            ? 'Claude is working…'
+            : 'Ready'
+
+  return (
+    <aside className="claude-panel" aria-label="Claude">
+      <header className="claude-head">
+        <div className="claude-title">
+          <span className={`claude-dot${working ? ' is-busy' : status?.running ? ' is-on' : ''}`} />
+          <div>
+            <strong>Claude</strong>
+            <small>{name ? `working in ${name}` : 'no project open'}</small>
+          </div>
+        </div>
+        <span className="claude-state">{state}</span>
+        <button
+          className="ai-icon-btn"
+          aria-label="Start Claude again"
+          data-tip="Start again"
+          disabled={!folder || !status?.found}
+          onClick={async () => {
+            if (!folder) return
+            await window.oneroof.claude.stop(folder)
+            setEnded(false)
+            term.current?.clear()
+            const s = await window.oneroof.claude.status(folder)
+            setStatus(s)
+            void start()
+          }}
+        >
+          ↻
+        </button>
+        <button
+          className="ai-icon-btn"
+          aria-label="Hide Claude"
+          onClick={() => setClaudeOpen(false)}
+        >
+          ×
+        </button>
+      </header>
+
+      {status && !status.found ? (
+        <div className="claude-empty">
+          <p>
+            <strong>Claude Code isn&apos;t on this computer yet.</strong> Install it once and sign
+            in with your Claude account; then it works here, with eyes on your preview.
+          </p>
+          <div className="claude-starters">
+            <button
+              className="btn btn--primary"
+              onClick={() => window.oneroof.claude.installPage()}
+            >
+              How to install
+            </button>
+            <button className="btn btn--secondary" onClick={refresh}>
+              Check again
+            </button>
+          </div>
+        </div>
+      ) : !folder ? (
+        <div className="claude-empty">
+          <p>Open a project with a folder first. Claude works inside your project&apos;s folder.</p>
+        </div>
+      ) : (
+        <div className="claude-starters">
+          {STARTERS.map((s) => (
+            <button key={s.label} className="chip-btn" onClick={() => start(s.prompt)}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {problem && <div className="message message--error">{problem}</div>}
+      {ended && (
+        <div className="claude-ended">
+          Claude stopped.{' '}
+          <button className="btn-link" onClick={() => start()}>
+            Start again
+          </button>
+        </div>
+      )}
+
+      <div
+        className="claude-term"
+        onClick={() => term.current?.focus()}
+        style={{ display: status && !status.found ? 'none' : undefined }}
+      >
+        <div className="claude-term-inner" ref={host} style={{ height: 'calc(100% - 16px)' }} />
+      </div>
+      {status?.found && folder && (
+        <form
+          className="claude-ask"
+          onSubmit={(e) => {
+            e.preventDefault()
+            sendDraft()
+          }}
+        >
+          <textarea
+            ref={box}
+            rows={1}
+            value={draft}
+            placeholder="Tell Claude what to change…"
+            onChange={(e) => {
+              setDraft(e.target.value)
+              const el = e.target
+              el.style.height = 'auto'
+              el.style.height = `${Math.min(el.scrollHeight, 120)}px`
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                sendDraft()
+              }
+            }}
+          />
+          <button
+            className="claude-send"
+            type="submit"
+            disabled={!draft.trim()}
+            aria-label="Send to Claude"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M8 13V3M3.5 7.5 8 3l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </form>
+      )}
+      <p className="claude-foot">
+        When Claude asks a question with choices, click inside its window and use the arrow keys and
+        Enter. It can see your preview through oneroof and asks before putting anything online.
+      </p>
+    </aside>
+  )
+}

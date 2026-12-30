@@ -406,6 +406,48 @@ body {
 }
 
 /* ───────────── Vercel bits ───────────── */
+/* The deploy doctor: a failed deploy, explained, with a fix */
+.doctor {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--error) 28%, transparent);
+  background: color-mix(in srgb, var(--error) 7%, transparent);
+}
+.doctor-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--error);
+  line-height: 1.35;
+}
+.doctor-explain {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.doctor-where {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: 'Cascadia Mono', Consolas, monospace;
+}
+.doctor-input {
+  width: 100%;
+}
+.doctor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.doctor-log {
+  max-height: 160px;
+}
+
 .live-url {
   font-size: 13.5px;
   font-weight: 600;
@@ -3251,3 +3293,267 @@ html[data-theme='light'] select::picker(select) { box-shadow: 0 14px 36px rgba(2
 }
 html[data-theme='light'] .fb-send { color: #fff; }
 html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.18); }
+
+/* Preview: the Point and change button */
+.qpv-point.is-on {
+  color: #0d1222;
+  background: #8fb4ff;
+  box-shadow: 0 0 0 3px rgba(143, 180, 255, 0.25);
+}
+
+.qpv-undo {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid #34343a;
+  border-radius: 999px;
+  background: #1c1c1f;
+  color: #ececee;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  animation: settings-fade 0.2s ease-out;
+}
+.qpv-undo:hover { background: #26262a; }
+
+/* ───────────── The Claude panel: their Claude Code, in oneroof's clothes ───────────── */
+/* Recursive Mono Casual (OFL, see fonts/RECURSIVE-LICENSE.txt): a rounded monospace
+   that sits well next to Nunito. Box lines and symbols come from the next font. */
+@font-face {
+  font-family: 'Recursive Mono Casual';
+  src: url('./fonts/RecursiveMonoCasual-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Recursive Mono Casual';
+  src: url('./fonts/RecursiveMonoCasual-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: block;
+}
+.claude-panel {
+  position: fixed;
+  top: 58px;
+  right: 12px;
+  bottom: 40px;
+  width: min(560px, calc(100vw - 120px));
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 16px;
+  box-shadow: 0 22px 60px rgb(0 0 0 / 0.45);
+  animation: claude-in 0.18s ease-out;
+}
+@keyframes claude-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .claude-panel {
+    animation: none;
+  }
+}
+.claude-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.claude-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+.claude-title strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+}
+.claude-title small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.claude-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  flex: none;
+}
+.claude-dot.is-on {
+  background: var(--ok);
+}
+.claude-dot.is-busy {
+  background: var(--blue);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 22%, transparent);
+  animation: claude-pulse 1.2s ease-in-out infinite;
+}
+@keyframes claude-pulse {
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--blue) 6%, transparent);
+  }
+}
+.claude-state {
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.claude-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-btn {
+  border: 1px solid var(--hair-strong);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.chip-btn:hover {
+  background: var(--card-hi);
+  border-color: var(--blue);
+}
+.chip-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.claude-term {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 4px 6px 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.claude-term .xterm,
+.claude-term .xterm-viewport {
+  background: transparent !important;
+}
+.claude-term .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hair-strong) transparent;
+}
+.claude-empty {
+  padding: 18px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.claude-empty p {
+  margin: 0;
+}
+.claude-ended {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.claude-foot {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-faint);
+}
+
+/* Point and change: who makes the change */
+.qpv-with {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid #34343a;
+  border-radius: 999px;
+  background: transparent;
+  color: #9a9aa1;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.qpv-with:hover { color: #ececee; border-color: #4a4a52; }
+.qpv-with.is-claude { color: #b9d0ff; border-color: #5a7bc4; background: rgba(143, 180, 255, 0.1); }
+.qpv-with:focus-visible { outline: 2px solid #8fb4ff; outline-offset: 2px; }
+.claude-term .xterm {
+  font-feature-settings: 'liga' 0;
+}
+/* oneroof's message box under Claude */
+.claude-ask {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  border-radius: 14px;
+}
+.claude-ask:focus-within {
+  border-color: var(--blue);
+}
+.claude-ask textarea {
+  flex: 1;
+  min-height: 22px;
+  max-height: 120px;
+  padding: 6px 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.claude-ask textarea::placeholder {
+  color: var(--ink-faint);
+}
+.claude-send {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 10px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  cursor: pointer;
+}
+.claude-send:disabled {
+  background: var(--card-hi);
+  color: var(--ink-faint);
+  cursor: default;
+}
+.claude-send:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* The terminal inside its rounded frame */
+.claude-term {
+  position: relative;
+  overflow: hidden;
+}
+.claude-term-inner {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 4px;
+  max-height: none;
+}
+

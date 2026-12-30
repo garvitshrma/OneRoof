@@ -9,6 +9,7 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import { DeployIcon } from './icons'
+import DeployDoctor from './DeployDoctor'
 import * as cmd from '../commands'
 import { setRun, useNote, useRun, useRuns } from '../stores/runs'
 
@@ -358,7 +359,12 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               </div>
             )}
             {run?.status === 'error' && run.code !== 'NEEDS_GITHUB_ACCESS' && (
-              <div className="message message--error build-error">{run.message}</div>
+              <DeployDoctor
+                nodeId={id}
+                githubId={source?.type === 'github' ? source.id : undefined}
+                message={run.message}
+                at={run.at}
+              />
             )}
 
             <button className="nodrag btn-link" onClick={signOut}>
