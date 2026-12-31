@@ -69,6 +69,117 @@ const resets = (ms?: number): string => {
     : d.toLocaleDateString([], { weekday: 'short', hour: 'numeric' })
 }
 
+// A small menu in oneroof's own style (the system's dropdown can't be styled on Windows).
+// Opens upwards, since it sits just above the message box.
+function Pick({
+  label,
+  title,
+  options,
+  current,
+  disabled,
+  onPick
+}: {
+  label: string
+  title: string
+  options: Array<[string, string]>
+  current: string | null
+  disabled?: boolean
+  onPick: (id: string) => void
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const items = useRef<Array<HTMLButtonElement | null>>([])
+
+  useEffect(() => {
+    if (!open) return
+    const start = Math.max(
+      0,
+      options.findIndex(([id]) => id === current)
+    )
+    items.current[start]?.focus()
+    const away = (e: PointerEvent): void => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', away, true)
+    return () => window.removeEventListener('pointerdown', away, true)
+  }, [open, options, current])
+
+  const onKey = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      setOpen(false)
+      box.current?.querySelector<HTMLButtonElement>('.claude-pick-button')?.focus()
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const list = items.current.filter(Boolean) as HTMLButtonElement[]
+    const at = list.indexOf(document.activeElement as HTMLButtonElement)
+    const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+    list[next]?.focus()
+  }
+
+  return (
+    <div className="claude-pick" ref={box} onKeyDown={onKey}>
+      <button
+        type="button"
+        className="claude-pick-button"
+        title={title}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span>{label}</span>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path
+            d="M2.5 6 5 3.5 7.5 6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {open && (
+        <div className="claude-pick-menu" role="menu">
+          {options.map(([id, name], i) => (
+            <button
+              key={id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={id === current}
+              ref={(el) => {
+                items.current[i] = el
+              }}
+              className={`claude-pick-item${id === current ? ' is-current' : ''}`}
+              onClick={() => {
+                setOpen(false)
+                if (id !== current) onPick(id)
+              }}
+            >
+              <span>{name}</span>
+              {id === current && (
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  <path
+                    d="M3 7.4 5.8 10 11 4.4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Model, effort and how much of the plan is used, right by the message box
 function ClaudeMeta({ folder, running }: { folder: string; running: boolean }): React.JSX.Element {
   const [usage, setUsage] = useState<Usage>(null)
@@ -102,44 +213,31 @@ function ClaudeMeta({ folder, running }: { folder: string; running: boolean }): 
       </span>
     ) : null
 
+  const model = usage?.model ?? ''
+  const currentModel =
+    MODELS.find(([id]) => id !== 'default' && model.toLowerCase().includes(id))?.[0] ?? null
   return (
     <div className="claude-meta">
-      <label className="claude-pick" title="Which Claude model answers">
-        <select
-          value=""
-          disabled={!running}
-          onChange={(e) => e.target.value && tell(`/model ${e.target.value}`)}
-          aria-label="Model"
-        >
-          <option value="" disabled hidden>
-            {usage?.model ?? 'Model'}
-          </option>
-          {MODELS.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="claude-pick" title="How hard Claude thinks before answering">
-        <select
-          value=""
-          disabled={!running}
-          onChange={(e) => e.target.value && tell(`/effort ${e.target.value}`)}
-          aria-label="Effort"
-        >
-          <option value="" disabled hidden>
-            {usage?.effort
-              ? `${EFFORTS.find(([id]) => id === usage.effort)?.[1] ?? usage.effort} effort`
-              : 'Effort'}
-          </option>
-          {EFFORTS.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Pick
+        label={model || 'Model'}
+        title="Which Claude model answers"
+        options={MODELS}
+        current={currentModel}
+        disabled={!running}
+        onPick={(id) => tell(`/model ${id}`)}
+      />
+      <Pick
+        label={
+          usage?.effort
+            ? `${EFFORTS.find(([id]) => id === usage.effort)?.[1] ?? usage.effort} effort`
+            : 'Effort'
+        }
+        title="How hard Claude thinks before answering"
+        options={EFFORTS}
+        current={usage?.effort ?? null}
+        disabled={!running}
+        onPick={(id) => tell(`/effort ${id}`)}
+      />
       <span className="claude-meta-gap" />
       {limit('5-hour', usage?.fiveHour)}
       {limit('Week', usage?.week)}

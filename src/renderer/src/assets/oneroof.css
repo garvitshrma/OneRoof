@@ -3866,20 +3866,58 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 /* Claude panel: model, effort and plan usage, by the message box */
 .claude-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: -2px; }
 .claude-meta-gap { flex: 1; }
-.claude-pick select {
-  appearance: none;
-  padding: 4px 22px 4px 10px;
+.claude-pick { position: relative; }
+.claude-pick-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 190px;
+  padding: 4px 9px 4px 10px;
   border: 1px solid var(--hair-strong);
   border-radius: 999px;
-  background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 4 5 6.5 7.5 4' fill='none' stroke='%239a9aa1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+  background: var(--card);
   color: var(--ink);
   font: 700 12px var(--font);
   cursor: pointer;
 }
-.claude-pick select:hover:not(:disabled) { border-color: #4a4a52; }
-.claude-pick select:disabled { opacity: 0.5; cursor: default; }
-.claude-pick select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.claude-pick option { background: var(--card); color: var(--ink); }
+.claude-pick-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claude-pick-button svg { flex: none; color: var(--ink-faint); transform: rotate(180deg); transition: transform 0.15s; }
+.claude-pick-button[aria-expanded='true'] svg { transform: none; }
+.claude-pick-button:hover:not(:disabled),
+.claude-pick-button[aria-expanded='true'] { background: var(--card-hi); }
+.claude-pick-button:disabled { opacity: 0.5; cursor: default; }
+.claude-pick-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 200px;
+  padding: 5px;
+  display: grid;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.45);
+}
+.claude-pick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-soft);
+  font: 600 13px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.claude-pick-item:hover,
+.claude-pick-item:focus-visible { background: var(--card-hi); color: var(--ink); outline: none; }
+.claude-pick-item.is-current { color: var(--ink); font-weight: 700; }
+.claude-pick-item svg { flex: none; color: var(--blue); }
+.claude-pick-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .claude-chip { padding: 3px 9px; border-radius: 999px; background: var(--well); color: var(--ink-soft); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .claude-chip small { font-size: 11px; font-weight: 600; color: var(--ink-faint); }
 .claude-chip.is-high { color: #f2c46b; background: color-mix(in srgb, #f2c46b 12%, transparent); }
