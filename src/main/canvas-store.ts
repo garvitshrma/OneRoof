@@ -164,6 +164,12 @@ function save(id: unknown, canvas: unknown, meta?: { name?: unknown; summary?: u
   if (!safeId(id) || !isValid(canvas)) return // never overwrite a good save with garbage
   const index = loadIndex()
   if (!index.items.some((i) => i.id === id)) return
+  // Only blocks and lines count as a change; panning or just opening it doesn't
+  const shape = (c: unknown): string => {
+    const { nodes, edges } = (c ?? {}) as { nodes?: unknown; edges?: unknown }
+    return JSON.stringify([nodes, edges])
+  }
+  const changed = shape(readJson(fileFor(id))) !== shape(canvas)
   writeJsonAtomic(fileFor(id), { ...canvas, version: CURRENT_VERSION })
   const name = typeof meta?.name === 'string' && meta.name.trim() ? meta.name.slice(0, 80) : null
   const summary = Array.isArray(meta?.summary) ? (meta.summary as Summary) : undefined
@@ -173,7 +179,7 @@ function save(id: unknown, canvas: unknown, meta?: { name?: unknown; summary?: u
       i.id === id
         ? {
             ...i,
-            updatedAt: Date.now(),
+            ...(changed ? { updatedAt: Date.now() } : {}),
             ...(name ? { name } : {}),
             ...(summary ? { summary } : {})
           }

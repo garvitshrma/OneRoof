@@ -12,6 +12,7 @@ import { DeployIcon } from './icons'
 import DeployDoctor from './DeployDoctor'
 import * as cmd from '../commands'
 import { setRun, useNote, useRun, useRuns } from '../stores/runs'
+import { recall, remember } from '../stores/remember'
 
 type VercelNodeData = {
   projectName?: string
@@ -66,14 +67,19 @@ const toProjectName = (name: string): string =>
 
 export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): React.JSX.Element {
   const { updateNodeData, updateEdge } = useReactFlow()
-  const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
+  const [auth, setAuth] = useState<AuthState>(
+    () => recall<AuthState>('auth:vercel') ?? { status: 'loading' }
+  )
   // Deploy progress, notes and "watch closely" come from the shared runs store
   const run = useRun(id)
   const autoNote = useNote(id)
   const fastUntil = useRuns((s) => s.fastUntil[id] ?? 0)
   const deploying = run?.status === 'running'
 
-  const [latest, setLatest] = useState<LatestDeployment>(null)
+  // The last deploy seen for this project shows at once when the canvas reopens
+  const [latest, setLatest] = useState<LatestDeployment>(() =>
+    data.projectId ? (recall<LatestDeployment>(`vercel:${data.projectId}`) ?? null) : null
+  )
   const [watchError, setWatchError] = useState<string | null>(null)
 
   // Which GitHub block feeds this one?
@@ -93,7 +99,10 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
         .getUser()
         .then((user) =>
           setAuth(
-            user ? { status: 'signed-in', username: user.username } : { status: 'signed-out' }
+            remember<AuthState>(
+              'auth:vercel',
+              user ? { status: 'signed-in', username: user.username } : { status: 'signed-out' }
+            )
           )
         )
         .catch(() => setAuth({ status: 'signed-out' }))
@@ -122,7 +131,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
         try {
           const d = await window.oneroof.vercel.latestDeployment(projectId)
           if (cancelled) return
-          setLatest(d)
+          setLatest(remember(`vercel:${projectId}`, d))
           setWatchError(d ? null : 'No deploys found for this project yet')
           busy = !!d && BUSY_STATES.includes(d.state)
         } catch (err) {

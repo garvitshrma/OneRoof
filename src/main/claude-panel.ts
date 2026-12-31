@@ -27,6 +27,7 @@ type Session = {
   buffer: string // recent output, so a reopened panel shows where things are
   usedAt: number
   lastOutput: number // when Claude last printed anything (quiet means done or waiting)
+  printed: number // how much Claude has printed in all, to read only what came after a request
 }
 
 const MAX_BUFFER = 256 * 1024
@@ -48,7 +49,10 @@ const NOTE = [
   'The user may not be a developer: explain things in plain words and keep answers short.',
   'Use get_selection when they talk about something they circled or pointed at.',
   "After a visual change, call look_at_preview to see the result and fix anything that looks wrong before saying you're done.",
-  'Use get_preview to read errors from the running site.'
+  'Use get_preview to read errors from the running site.',
+  'When they ask for a change, make exactly that change and nothing else: keep every colour, size, animation and layout they did not mention as it is.',
+  "Never swap their request for a different fix you think is better. If doing exactly what they asked would cause a problem (for example text they can't read), don't change anything yet: in one short line say the problem and give two or three choices, on a line that starts with 'Quick question:'.",
+  "If you aren't sure what they mean, ask the same way instead of guessing."
 ].join(' ')
 
 const key = (folder: string): string => {
@@ -184,6 +188,7 @@ export function claudeSettled(
 ): Promise<'done' | 'needs-you' | 'stopped' | 'timeout'> {
   const k = key(folder)
   const started = Date.now()
+  const from = sessions.get(k)?.printed ?? 0 // read only what Claude prints from now on
   return new Promise((done) => {
     const t = setInterval(() => {
       const s = sessions.get(k)
@@ -198,11 +203,15 @@ export function claudeSettled(
       }
       if (now - started < 4000 || now - s.lastOutput < quietMs) return
       clearInterval(t)
-      // A question on screen (like permission to edit a file) means it's waiting for the person
-      // eslint-disable-next-line no-control-regex
-      const tail = s.buffer.slice(-4000).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      // A question on screen (permission to edit a file, or Claude asking which
+      // way to go) means it's waiting for the person
+      const fresh = Math.min(s.printed - from, s.buffer.length, 6000)
+      const tail = s.buffer
+        .slice(s.buffer.length - fresh)
+        // eslint-disable-next-line no-control-regex
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
       done(
-        /Do you want|Would you like|\(y\/n\)|❯\s*1\.|Yes, and don/i.test(tail)
+        /Quick question:|Do you want|Would you like|\(y\/n\)|❯\s*1\.|Yes, and don/i.test(tail)
           ? 'needs-you'
           : 'done'
       )
@@ -282,7 +291,14 @@ function spawnClaude(
     env
   })
   const k = key(dir)
-  const s: Session = { proc, folder: dir, buffer: '', usedAt: Date.now(), lastOutput: Date.now() }
+  const s: Session = {
+    proc,
+    folder: dir,
+    buffer: '',
+    usedAt: Date.now(),
+    lastOutput: Date.now(),
+    printed: 0
+  }
   const startedAt = Date.now()
   sessions.set(k, s)
   markUsed(dir)
@@ -290,6 +306,7 @@ function spawnClaude(
     if (sessions.get(k) !== s) return
     s.buffer = (s.buffer + data).slice(-MAX_BUFFER)
     s.lastOutput = Date.now()
+    s.printed += data.length
     send('claude:data', { folder: dir, data })
   })
   proc.onExit(({ exitCode }) => {
@@ -548,9 +565,7 @@ export function registerClaudePanelIpc(): void {
   ipcMain.handle('claude:usage', (_e, folder: unknown) =>
     str(folder) ? readUsage(str(folder)) : null
   )
-  ipcMain.handle('claude:sign-in', () =>
-    claudeSignIn().finally(() => announceAccounts('claude'))
-  )
+  ipcMain.handle('claude:sign-in', () => claudeSignIn().finally(() => announceAccounts('claude')))
   ipcMain.handle('claude:cancel-sign-in', () => {
     signingIn?.kill()
     signingIn = null

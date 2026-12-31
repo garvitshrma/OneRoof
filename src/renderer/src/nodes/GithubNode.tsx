@@ -11,6 +11,7 @@ import {
 import { RepoIcon } from './icons'
 import * as cmd from '../commands'
 import { setRun, useRun } from '../stores/runs'
+import { recall, remember } from '../stores/remember'
 
 type GithubNodeData = {
   repoName?: string
@@ -45,7 +46,9 @@ const cleanError = cmd.cleanError
 
 export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): React.JSX.Element {
   const { updateNodeData } = useReactFlow()
-  const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
+  const [auth, setAuth] = useState<AuthState>(
+    () => recall<AuthState>('auth:github') ?? { status: 'loading' }
+  )
   // Push progress lives in the shared runs store, so it shows up here even
   // when the AI (not this button) started the push
   const push = useRun(id)
@@ -71,9 +74,9 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
       window.oneroof.github
         .getUser()
         .then(async (user) => {
-          if (user) return setAuth({ status: 'signed-in', user })
+          if (user) return setAuth(remember('auth:github', { status: 'signed-in', user }))
           const why = await window.oneroof.github.signedOutReason().catch(() => null)
-          setAuth({ status: 'signed-out', why })
+          setAuth(remember<AuthState>('auth:github', { status: 'signed-out', why }))
         })
         .catch(() => setAuth({ status: 'signed-out' }))
     }

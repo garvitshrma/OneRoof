@@ -11,6 +11,7 @@ import {
 import { ServerIcon } from './icons'
 import * as cmd from '../commands'
 import { setRun, useRun, useRuns } from '../stores/runs'
+import { recall, remember } from '../stores/remember'
 
 type RenderData = {
   serviceName?: string
@@ -55,12 +56,14 @@ const toServiceName = (repo: string): string =>
 // Render block: a backend (web service) built from the connected GitHub repo
 export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): React.JSX.Element {
   const { updateNodeData, updateEdge } = useReactFlow()
-  const [auth, setAuth] = useState<Auth>({ status: 'loading' })
+  const [auth, setAuth] = useState<Auth>(() => recall<Auth>('auth:render') ?? { status: 'loading' })
   const [key, setKey] = useState('')
   const [mode, setMode] = useState<'new' | 'existing'>('new')
   const [services, setServices] = useState<Service[] | null>(null)
   const [pick, setPick] = useState('')
-  const [latest, setLatest] = useState<Deploy>(null)
+  const [latest, setLatest] = useState<Deploy>(() =>
+    data.serviceId ? (recall<Deploy>(`render:${data.serviceId}`) ?? null) : null
+  )
   const [watchError, setWatchError] = useState<string | null>(null)
 
   const run = useRun(id)
@@ -84,7 +87,14 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
     const load = (): void => {
       window.oneroof.render
         .getUser()
-        .then((u) => setAuth(u ? { status: 'signed-in', name: u.name } : { status: 'signed-out' }))
+        .then((u) =>
+          setAuth(
+            remember<Auth>(
+              'auth:render',
+              u ? { status: 'signed-in', name: u.name } : { status: 'signed-out' }
+            )
+          )
+        )
         .catch(() => setAuth({ status: 'signed-out' }))
     }
     load()
@@ -125,7 +135,7 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
         try {
           const d = await window.oneroof.render.latestDeploy(serviceId)
           if (cancelled) return
-          setLatest(d)
+          setLatest(remember(`render:${serviceId}`, d))
           setWatchError(null)
           building = !!d && BUSY.includes(d.status)
         } catch (err) {

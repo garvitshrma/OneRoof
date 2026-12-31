@@ -34,6 +34,7 @@ import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
 import PutOnline, { type PutProgress, type PutSignal } from './components/PutOnline'
 import { useRuns } from './stores/runs'
+import { recall, remember } from './stores/remember'
 import AreaNode, { type AreaData } from './nodes/AreaNode'
 import { projectAreas } from './setup/areas'
 import { findChain, isOnline, liveLinks } from './setup/putOnline'
@@ -157,7 +158,11 @@ export default function App(): React.JSX.Element {
   }, [])
 
   const open = useCallback(async (id: string, then?: Pending) => {
-    const saved = await window.oneroof.canvas.load(id).catch(() => null)
+    // Opened before in this session? It's already here (this window is the one
+    // that saves canvases, so the kept copy is always the latest)
+    const saved =
+      recall<SavedCanvas>(`canvas:${id}`) ??
+      (await window.oneroof.canvas.load(id).catch(() => null))
     // A fresh start for the new canvas: its own undo history and progress
     cmd.clearHistory()
     setRequest((r) => ({ n: r.n, job: null })) // old requests stay with the old canvas
@@ -684,6 +689,7 @@ function Canvas({
   const [saveState, setSaveState] = useState<SaveState>('saved')
   useEffect(() => {
     latest.current = serialize(nodes, edges, viewport.current)
+    remember(`canvas:${canvasId}`, latest.current)
     const timer = setTimeout(() => {
       if (!latest.current) return
       setSaveState('saving')
@@ -703,6 +709,7 @@ function Canvas({
       viewport.current = vp
       if (latest.current) {
         latest.current = { ...latest.current, viewport: vp }
+        remember(`canvas:${canvasId}`, latest.current)
         window.oneroof.canvas.save(canvasId, latest.current, meta())
       }
     },
@@ -886,7 +893,14 @@ function Canvas({
   )
   const shownEdges = useMemo(() => [...edges, ...ghosts.edges], [edges, ghosts.edges])
 
-  const [panel, setPanel] = useState<PanelId | null>(null)
+  // The Projects panel stays open across a switch (each project has its own
+  // canvas, so this one starts again), until the person closes it
+  const [panel, setPanel] = useState<PanelId | null>(() =>
+    recall<boolean>('projects-panel') ? 'projects' : null
+  )
+  useEffect(() => {
+    remember('projects-panel', panel === 'projects')
+  }, [panel])
   // The Claude panel works in this project's folder
   const claudeOpen = useClaude((s) => s.open)
   const projectFolder =
@@ -1032,11 +1046,7 @@ function Canvas({
         </ReactFlow>
 
         {panel === 'projects' && (
-          <ProjectsPanel
-            onClose={() => setPanel(null)}
-            projects={projects}
-            onPick={() => setPanel(null)}
-          />
+          <ProjectsPanel onClose={() => setPanel(null)} projects={projects} onPick={() => {}} />
         )}
         {panel === 'activity' && <ActivityPanel onClose={() => setPanel(null)} />}
         {panel === 'templates' && (

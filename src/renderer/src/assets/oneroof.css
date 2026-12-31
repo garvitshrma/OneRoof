@@ -2127,10 +2127,10 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
 .tab-new:hover { background: var(--card); color: var(--ink); }
 .tab-main:focus-visible,
 .tab-new:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 10px; }
-/* Tabs share the bar equally, like a browser: each up to 200px, all shrinking
+/* Tabs share the bar equally, like a browser: each up to 156px, all shrinking
    together as more open, scrolling only when they get very narrow */
 .tabs { flex: 1 1 auto; }
-.tab { flex: 1 1 0; min-width: 72px; max-width: 200px; }
+.tab { flex: 1 1 0; min-width: 64px; max-width: 156px; }
 .tab-main { flex: 1; }
 
 /* ═══════════ Projects panel list ═══════════ */

@@ -15,6 +15,7 @@ import { confirmDialog } from '../confirm'
 import { cleanError } from '../../commands'
 import { setClaudeOpen } from '../../stores/claude'
 import { setOpen as setAiOpen } from '../../stores/ai'
+import { recall, remember } from '../../stores/remember'
 
 // A service's logo (from Simple Icons, CC0), white on its brand colour
 function ServiceLogo({ icon }: { icon: SimpleIcon }): React.JSX.Element {
@@ -82,7 +83,9 @@ const SERVICES: Service[] = [
 ]
 
 function AccountRow({ service }: { service: Service }): React.JSX.Element {
-  const [account, setAccount] = useState<Account>({ status: 'checking' })
+  const [account, setAccount] = useState<Account>(
+    () => recall<Account>(`settings:${service.id}`) ?? { status: 'checking' }
+  )
   const [key, setKey] = useState('') // Render: a pasted API key
 
   // Fresh on open, and whenever someone signs in or out anywhere in oneroof
@@ -90,7 +93,14 @@ function AccountRow({ service }: { service: Service }): React.JSX.Element {
     const load = (): void => {
       service
         .load()
-        .then((who) => setAccount(who ? { status: 'connected', who } : { status: 'signed-out' }))
+        .then((who) =>
+          setAccount(
+            remember<Account>(
+              `settings:${service.id}`,
+              who ? { status: 'connected', who } : { status: 'signed-out' }
+            )
+          )
+        )
         .catch(() => setAccount({ status: 'signed-out' }))
     }
     load()
@@ -249,12 +259,18 @@ function describe(a: Awaited<ReturnType<typeof window.oneroof.claude.account>>):
 }
 
 function ClaudeRow(): React.JSX.Element {
-  const [state, setState] = useState<ClaudeState>({ status: 'checking' })
+  const [state, setState] = useState<ClaudeState>(
+    () => recall<ClaudeState>('settings:claude') ?? { status: 'checking' }
+  )
   useEffect(() => {
-    window.oneroof.claude
-      .account()
-      .then((a) => setState(describe(a)))
-      .catch(() => setState({ status: 'out' }))
+    const load = (): void => {
+      window.oneroof.claude
+        .account()
+        .then((a) => setState(remember('settings:claude', describe(a))))
+        .catch(() => setState({ status: 'out' }))
+    }
+    load()
+    return window.oneroof.accounts.onChanged((s) => s === 'claude' && load())
   }, [])
 
   async function signIn(): Promise<void> {
