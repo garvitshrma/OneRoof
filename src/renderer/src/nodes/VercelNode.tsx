@@ -86,13 +86,20 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
   // A Render block plugged in = this website's backend
   const backend = sources.find((n) => n.type === 'render')?.data as BackendData | undefined
 
+  // Signed in? On first render, and whenever someone signs in or out anywhere
   useEffect(() => {
-    window.oneroof.vercel
-      .getUser()
-      .then((user) =>
-        setAuth(user ? { status: 'signed-in', username: user.username } : { status: 'signed-out' })
-      )
-      .catch(() => setAuth({ status: 'signed-out' }))
+    const load = (): void => {
+      window.oneroof.vercel
+        .getUser()
+        .then((user) =>
+          setAuth(
+            user ? { status: 'signed-in', username: user.username } : { status: 'signed-out' }
+          )
+        )
+        .catch(() => setAuth({ status: 'signed-out' }))
+    }
+    load()
+    return window.oneroof.accounts.onChanged((s) => s === 'vercel' && load())
   }, [])
 
   // Auto-fill the project name from the repo name

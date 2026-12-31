@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { isPickedFolder } from './folders'
 import { bringBack, openInBrowser } from './browser-sign-in'
+import { announceAccounts, cachedAccount } from './accounts'
 
 // Render (backends). Signed in with an API key the user creates in Render's
 // dashboard, stored encrypted here and never sent to the canvas.
@@ -293,7 +294,9 @@ function watchClipboardForKey(
 }
 
 export function registerRenderIpc(): void {
-  ipcMain.handle('render:get-user', async () => {
+  ipcMain.handle('render:get-user', () => cachedAccount('render', renderUser))
+
+  async function renderUser(): Promise<{ name: string; ownerId?: string } | null> {
     if (!readKey()) return null
     try {
       const rows = await renderApi<Array<{ owner: Owner }>>('/owners?limit=20')
@@ -313,17 +316,20 @@ export function registerRenderIpc(): void {
         return null
       }
     }
-  })
+  }
 
   // Checks the key with Render before saving it
   ipcMain.handle('render:set-key', async (_e, key: string) => {
     stopWatching()
-    return saveKey(String(key))
+    const user = await saveKey(String(key))
+    announceAccounts('render')
+    return user
   })
 
   ipcMain.handle('render:sign-out', () => {
     rmSync(renderUserFile(), { force: true })
     if (existsSync(keyFile())) unlinkSync(keyFile())
+    announceAccounts('render')
   })
 
   ipcMain.handle('render:list-services', async () => (await listServices()).map(slimService))
@@ -393,7 +399,9 @@ export function registerRenderIpc(): void {
   ipcMain.handle('render:open-keys', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     await openInBrowser('https://dashboard.render.com/u/settings#api-keys')
-    return watchClipboardForKey(win)
+    const user = await watchClipboardForKey(win)
+    if (user) announceAccounts('render')
+    return user
   })
   ipcMain.handle('render:stop-watching', () => stopWatching())
 }

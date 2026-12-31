@@ -28,7 +28,9 @@ const OPTIONS: monaco.editor.IEditorOptions = {
   renderLineHighlight: 'line',
   padding: { top: 10, bottom: 10 },
   scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
-  readOnlyMessage: { value: 'Press Edit to change this file' }
+  readOnlyMessage: { value: 'Press Edit to change this file' },
+  // A plain text box for typing, which every key handler (and the canvas) understands
+  editContext: false
 }
 
 export default function CodeView(props: Props): React.JSX.Element {

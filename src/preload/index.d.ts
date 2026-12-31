@@ -19,6 +19,25 @@ type ClaudePanelStatus = {
   others: number
 }
 
+// The person's Claude account, as Claude Code reports it (src/main/claude-panel.ts)
+type ClaudeAccount = {
+  installed: boolean
+  signedIn: boolean
+  method?: string
+  email?: string
+  plan?: string
+  error?: string
+}
+
+type ClaudeUsage = {
+  model?: string
+  effort?: string
+  fiveHour?: { percent: number; resetsAt?: number }
+  week?: { percent: number; resetsAt?: number }
+  context?: number
+  at: number
+}
+
 // The Changes panel (see src/main/changes.ts)
 type ChangedFile = {
   path: string
@@ -262,6 +281,9 @@ declare global {
   interface Window {
     electron: ElectronAPI
     oneroof: {
+      accounts: {
+        onChanged: (callback: (service: 'github' | 'vercel' | 'render' | 'claude') => void) => () => void
+      }
       changes: {
         list: (folder: string) => Promise<{ noGit: boolean; files: ChangedFile[] }>
         file: (folder: string, path: string) => Promise<FileVersions>
@@ -325,6 +347,11 @@ declare global {
         prompt: (folder: string, text: string) => Promise<void>
         install: () => Promise<{ ok: boolean; error?: string }>
         installPage: () => Promise<void>
+        account: () => Promise<ClaudeAccount>
+        usage: (folder: string) => Promise<ClaudeUsage | null>
+        signIn: () => Promise<ClaudeAccount>
+        cancelSignIn: () => Promise<void>
+        signOut: () => Promise<ClaudeAccount>
         // data: { folder, data }; exit: { folder, code }; started and open: { folder }
         on: (
           event: 'data' | 'exit' | 'open' | 'started' | 'install-progress',
@@ -521,6 +548,7 @@ declare global {
         finishSignIn: () => Promise<GithubUser | null>
         cancelSignIn: () => Promise<void>
         signOut: () => Promise<void>
+        signedOutReason: () => Promise<string | null>
         push: (request: PushRequest) => Promise<PushResult>
         getCredit: () => Promise<boolean>
         setCredit: (on: boolean) => Promise<boolean>

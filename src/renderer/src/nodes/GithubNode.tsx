@@ -10,7 +10,7 @@ import {
 } from '@xyflow/react'
 import { RepoIcon } from './icons'
 import * as cmd from '../commands'
-import { useRun } from '../stores/runs'
+import { setRun, useRun } from '../stores/runs'
 
 type GithubNodeData = {
   repoName?: string
@@ -28,7 +28,7 @@ type GithubUser = { login: string; name: string | null; avatarUrl: string }
 // The node's sign-in status. This is live status, NOT saved in the canvas JSON.
 type AuthState =
   | { status: 'loading' }
-  | { status: 'signed-out'; error?: string }
+  | { status: 'signed-out'; error?: string; why?: string | null }
   | { status: 'waiting'; userCode: string }
   | { status: 'signed-in'; user: GithubUser }
 
@@ -64,13 +64,30 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
     }
   }, [code?.projectName, data.repoName, id, updateNodeData])
 
-  // On first render, ask main whether someone is already signed in
+  // Ask main whether someone is signed in: on first render, and again whenever
+  // someone signs in or out anywhere (Settings, the setup, another block)
   useEffect(() => {
-    window.oneroof.github
-      .getUser()
-      .then((user) => setAuth(user ? { status: 'signed-in', user } : { status: 'signed-out' }))
-      .catch(() => setAuth({ status: 'signed-out' }))
+    const load = (): void => {
+      window.oneroof.github
+        .getUser()
+        .then(async (user) => {
+          if (user) return setAuth({ status: 'signed-in', user })
+          const why = await window.oneroof.github.signedOutReason().catch(() => null)
+          setAuth({ status: 'signed-out', why })
+        })
+        .catch(() => setAuth({ status: 'signed-out' }))
+    }
+    load()
+    return window.oneroof.accounts.onChanged((s) => s === 'github' && load())
   }, [])
+
+  // An old "sign in first" error means nothing once signed in
+  const signedIn = auth.status === 'signed-in'
+  useEffect(() => {
+    if (signedIn && push?.status === 'error' && /sign.?in/i.test(push.message ?? '')) {
+      setRun(id, undefined)
+    }
+  }, [signedIn, push, id])
 
   async function signIn(): Promise<void> {
     try {
@@ -151,7 +168,9 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
         {auth.status === 'signed-out' && (
           <>
-            <p className="hint">Sign in once to create repos and push code from here.</p>
+            <p className="hint">
+              {auth.why ?? 'Sign in once to create repos and push code from here.'}
+            </p>
             <button className="nodrag btn btn--secondary" onClick={signIn}>
               Sign in with GitHub
             </button>

@@ -916,6 +916,11 @@ function Canvas({
         e.preventDefault()
         setPanel((p) => (p === 'settings' ? null : 'settings'))
       }
+      // Ctrl+Q quits oneroof (closing the window only hides it in the tray)
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'q') {
+        e.preventDefault()
+        window.oneroof.quick.quit()
+      }
       // Ctrl+Shift+G shows the changes, like VS Code's source control
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
         e.preventDefault()

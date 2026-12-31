@@ -39,6 +39,13 @@ export const POINT_SCRIPT = String.raw`
     '@keyframes drop{from{opacity:0;transform:translate(-50%,-8px)}}' +
     '@keyframes pop{from{opacity:0;transform:scale(.94)}}' +
     '@keyframes rise{from{opacity:0;transform:translate(-50%,8px)}}' +
+    // While oneroof or Claude works: a small bubble that follows the cursor, bobbing gently
+    '.buddy{position:fixed;left:0;top:0;pointer-events:none;will-change:transform;transition:transform .14s ease-out}' +
+    '.buddy>div{display:flex;align-items:center;gap:9px;padding:8px 13px 8px 11px;border-radius:999px;background:#16171c;color:#ececee;font-size:12.5px;font-weight:600;white-space:nowrap;box-shadow:0 10px 28px rgba(0,0,0,.38);border:1px solid #2c2d34;animation:float 2.4s ease-in-out infinite,fade .2s ease-out}' +
+    '.dots{display:flex;gap:3px}.dots i{width:5px;height:5px;border-radius:50%;background:#8fb4ff;animation:bob 1s ease-in-out infinite}' +
+    '.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}' +
+    '@keyframes bob{50%{transform:translateY(-4px);opacity:.45}}' +
+    '@keyframes float{50%{transform:translateY(-4px)}}' +
     '@media (prefers-reduced-motion:reduce){*{animation:none!important}}' +
     '</style>' +
     '<div class="dim"></div><canvas></canvas>' +
@@ -83,6 +90,25 @@ export const POINT_SCRIPT = String.raw`
     ctx.shadowBlur = 0
   }
 
+  // Where the cursor is, so the working bubble can sit beside it
+  let mouseX = innerWidth / 2
+  let mouseY = innerHeight / 2
+  let buddy = null
+  const placeBuddy = () => {
+    if (!buddy) return
+    const w = buddy.offsetWidth || 180
+    const h = buddy.offsetHeight || 34
+    const x = Math.min(mouseX + 18, innerWidth - w - 8)
+    const y = Math.min(mouseY + 18, innerHeight - h - 8)
+    buddy.style.transform = 'translate(' + Math.max(8, x) + 'px,' + Math.max(8, y) + 'px)'
+  }
+  const onMove = (e) => {
+    mouseX = e.clientX
+    mouseY = e.clientY
+    placeBuddy()
+  }
+  addEventListener('pointermove', onMove, true)
+
   let finishTimer = 0
   let submitText = null // set once the circle is drawn and the box is up
   let stopListening = null
@@ -91,6 +117,7 @@ export const POINT_SCRIPT = String.raw`
     clearTimeout(finishTimer)
     removeEventListener('keydown', onKey, true)
     removeEventListener('resize', fit)
+    removeEventListener('pointermove', onMove, true)
     host.remove()
     // Only forget the handle if it's still ours (a newer drawing may have started)
     if (window.__oneroofPoint === api) delete window.__oneroofPoint
@@ -329,23 +356,34 @@ export const POINT_SCRIPT = String.raw`
       const p = root.querySelector('.ask p')
       if (p) p.textContent = 'Writing down what you said…'
     },
-    // While oneroof works: the circle fades, a note with a spinner stays
+    // While oneroof or Claude works: the circle fades, and a small bubble with
+    // bobbing dots follows the cursor. The page stays usable underneath.
     say: (message) => {
       canvas.style.pointerEvents = 'none'
+      host.style.pointerEvents = 'none'
+      if (dim) dim.style.display = 'none'
       canvas.style.transition = 'opacity .4s'
       canvas.style.opacity = '0.35'
       root.querySelectorAll('.toast').forEach((t) => t.remove())
-      const t = document.createElement('div')
-      t.className = 'toast'
-      const s = document.createElement('span')
-      s.className = 'spin'
-      t.append(s, message)
-      root.appendChild(t)
+      if (!buddy) {
+        buddy = document.createElement('div')
+        buddy.className = 'buddy'
+        buddy.setAttribute('role', 'status')
+        buddy.innerHTML = '<div><span class="dots"><i></i><i></i><i></i></span><span class="msg"></span></div>'
+        root.appendChild(buddy)
+      }
+      buddy.querySelector('.msg').textContent = message
+      placeBuddy()
     },
     // Done: a short note, then everything goes away
     finish: (message) => {
       ctx.clearRect(0, 0, innerWidth, innerHeight)
       canvas.style.pointerEvents = 'none'
+      host.style.pointerEvents = 'none'
+      if (buddy) {
+        buddy.remove()
+        buddy = null
+      }
       root.querySelectorAll('.toast').forEach((t) => t.remove())
       const t = document.createElement('div')
       t.className = 'toast'

@@ -21,7 +21,7 @@ import { BackendRun, pickPort, preferredPort, type BackendView } from './backend
 import { installPython } from './python-runtime'
 import { detectFrontend } from './wiring'
 import { envFor, findNode, installNode, type NodeRuntime } from './runtime'
-import { askClaude, sendToClaude } from './claude-panel'
+import { askClaude, claudeSettled, sendToClaude } from './claude-panel'
 import { diagnosePreview, type PreviewDiagnosis } from './preview-rules'
 import { setSecret } from './secrets'
 import { mainWindowRef } from './quick'
@@ -808,15 +808,26 @@ const getPointWith = (): PointWith => (pointWith ??= loadPointWith())
 // oneroof's own AI makes the change; if it can't, the request is copied for another AI
 async function makeChange(wc: Electron.WebContents, s: PointSelection): Promise<ChangeResult> {
   if (getPointWith() === 'claude' && s.folder) {
+    // Claude works in the project folder, out of sight: the person stays on the
+    // preview and watches the bubble. The Claude panel opens behind, in oneroof.
+    const project = current ?? s.folder
     try {
-      askClaude(s.folder, s.request)
-      const win = mainWindowRef()
-      if (win) {
-        if (win.isMinimized()) win.restore()
-        win.show()
-        win.focus()
-      }
-      void pageNote(wc, 'Sent to Claude. Watch it work in oneroof.', true)
+      askClaude(project, s.request, s.folder)
+      void pageNote(wc, 'Claude is on it…', false)
+      void claudeSettled(project).then((how) => {
+        if (wc.isDestroyed()) return
+        void pageNote(
+          wc,
+          how === 'done'
+            ? 'Claude is done. Have a look.'
+            : how === 'needs-you'
+              ? 'Claude is asking you something. Open oneroof to answer.'
+              : how === 'stopped'
+                ? 'Claude stopped. Open oneroof to see why.'
+                : 'Claude is still working. Open oneroof to follow along.',
+          true
+        )
+      })
       return { ok: true, request: s.request, summary: 'Sent to Claude in oneroof', files: [] }
     } catch (err) {
       const why = (err as Error).message

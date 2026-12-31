@@ -1012,6 +1012,24 @@ body {
 .settings-row strong { font-size: 13px; }
 .settings-row span { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
 .settings-row .btn { width: auto; flex: none; padding-inline: 12px; }
+.settings-row .btn-link { flex: none; }
+/* Below an account row while signing in: the GitHub code, Render's key box, an error */
+.settings-row-extra { display: flex; align-items: center; gap: 8px; padding: 0 0 14px 44px; }
+.settings-row-extra .device-code { font-size: 18px; padding: 6px 14px; }
+.settings-row-extra input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 9px;
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.settings-row-extra input:focus { outline: none; border-color: var(--blue); }
+.settings-row-extra .btn { width: auto; flex: none; }
+.settings-row-extra .message { flex: 1; }
 
 /* Add-block menu: upcoming blocks */
 .add-menu-sep { padding: 8px 8px 2px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--line); margin-top: 4px; }
@@ -1994,11 +2012,20 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
 .quick { transition: border-color 0.3s ease; }
 .quick:hover { border-color: #3a3a41; }
 
-/* The pill stays black too, it just grows and brightens its edge */
-.pill-zone:hover .pill-bar {
-  background: #000;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32), 0 2px 8px rgba(0, 0, 0, 0.4);
+/* The pill stays black, with a light edge so it shows on dark windows too
+   (black alone vanished against dark apps at the top of the screen) */
+.pill-bar {
+  width: 60px;
+  height: 6px;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
 }
+.pill-zone:hover .pill-bar {
+  width: 88px;
+  height: 7px;
+  background: #000;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.qpv-card-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 
 /* "Open oneroof" as a quiet black pill */
 .quick-pill {
@@ -2100,6 +2127,11 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
 .tab-new:hover { background: var(--card); color: var(--ink); }
 .tab-main:focus-visible,
 .tab-new:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 10px; }
+/* Tabs share the bar equally, like a browser: each up to 200px, all shrinking
+   together as more open, scrolling only when they get very narrow */
+.tabs { flex: 1 1 auto; }
+.tab { flex: 1 1 0; min-width: 72px; max-width: 200px; }
+.tab-main { flex: 1; }
 
 /* ═══════════ Projects panel list ═══════════ */
 .panel-search {
@@ -2111,32 +2143,98 @@ html.view-catch #root { background: rgba(0, 0, 0, 0.004) !important; overflow: h
   font: 600 13px var(--font);
 }
 .panel-search:focus { outline: none; border-color: #4d6aa8; }
-.project-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.project-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+/* Like a chat list: just names. The edge and background only show on hover. */
 .project-item {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px;
-  background: var(--well);
-  border: 1px solid var(--hair-strong);
-  border-radius: 14px;
-}
-.project-item.is-current { border-color: #4d6aa8; }
-.project-open {
-  display: grid;
+  position: relative;
+  display: flex;
+  align-items: center;
   gap: 2px;
+  min-height: 36px;
+  padding: 0 3px 0 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: background 0.12s, border-color 0.12s;
+}
+.project-item:hover, .project-item.is-menu, .project-item:focus-within {
+  background: var(--card);
+  border-color: var(--hair-strong);
+}
+.project-open {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
   text-align: left;
   background: none;
   border: none;
-  padding: 0;
-  color: var(--ink);
-  font-family: var(--font);
+  color: var(--ink-soft);
+  font: 600 14px var(--font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
-.project-open strong { font-size: 14px; font-weight: 800; }
-.project-open span { font-size: 12px; font-weight: 600; color: var(--ink-faint); }
-.project-actions { display: flex; gap: 12px; }
-.project-actions .btn-link { padding: 0; font-size: 12px; }
-.project-delete:hover { color: var(--error); }
+.project-item:hover .project-open { color: var(--ink); }
+.project-item.is-current .project-open { color: var(--ink); font-weight: 800; }
+.project-kind { flex: none; display: grid; place-items: center; width: 24px; height: 24px; color: var(--ink-faint); }
+.project-kind svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.project-kind.is-online { color: var(--ok); }
+.project-open:focus-visible, .project-more:focus-visible, .project-menu-item:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.project-rename { flex: 1; padding: 6px 8px 6px 0; }
+/* On hover (or keyboard focus, or with its menu open) the ⋯ button takes the icon's place */
+.project-more {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.project-item:hover .project-more,
+.project-item:focus-within .project-more,
+.project-item.is-menu .project-more { display: grid; }
+.project-item:hover .project-kind,
+.project-item:focus-within .project-kind,
+.project-item.is-menu .project-kind { display: none; }
+.project-more:hover, .project-item.is-menu .project-more { background: var(--card-hi); color: var(--ink); }
+@media (hover: none) {
+  .project-more { display: grid; }
+  .project-kind { display: none; }
+}
+.project-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 180px;
+  padding: 6px;
+  display: grid;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.45);
+}
+.project-menu hr { width: calc(100% - 12px); margin: 5px 6px; border: 0; border-top: 1px solid var(--hair-strong); }
+.project-menu-item {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: 600 13.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.project-menu-item:hover { background: var(--card-hi); }
+.project-menu-item.is-danger { color: var(--error); }
 .project-rename input {
   width: 100%;
   background: var(--card);
@@ -3764,3 +3862,24 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 .chg-foot-row { display: flex; align-items: center; gap: 10px; }
 .chg-link { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .chg-link:disabled { opacity: 0.5; cursor: default; }
+
+/* Claude panel: model, effort and plan usage, by the message box */
+.claude-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: -2px; }
+.claude-meta-gap { flex: 1; }
+.claude-pick select {
+  appearance: none;
+  padding: 4px 22px 4px 10px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2.5 4 5 6.5 7.5 4' fill='none' stroke='%239a9aa1' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color: var(--ink);
+  font: 700 12px var(--font);
+  cursor: pointer;
+}
+.claude-pick select:hover:not(:disabled) { border-color: #4a4a52; }
+.claude-pick select:disabled { opacity: 0.5; cursor: default; }
+.claude-pick select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.claude-pick option { background: var(--card); color: var(--ink); }
+.claude-chip { padding: 3px 9px; border-radius: 999px; background: var(--well); color: var(--ink-soft); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.claude-chip small { font-size: 11px; font-weight: 600; color: var(--ink-faint); }
+.claude-chip.is-high { color: #f2c46b; background: color-mix(in srgb, #f2c46b 12%, transparent); }

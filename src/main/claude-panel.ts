@@ -1,7 +1,9 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { announceAccounts, cachedAccount } from './accounts'
 import { spawn } from 'child_process'
-import { readFileSync, writeFileSync } from 'fs'
-import { join, resolve } from 'path'
+import { createHash } from 'crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { join, relative, resolve, sep } from 'path'
 import * as pty from 'node-pty'
 import { findClaude } from './claude-code'
 import { isPickedFolder } from './folders'
@@ -24,6 +26,7 @@ type Session = {
   folder: string
   buffer: string // recent output, so a reopened panel shows where things are
   usedAt: number
+  lastOutput: number // when Claude last printed anything (quiet means done or waiting)
 }
 
 const MAX_BUFFER = 256 * 1024
@@ -89,6 +92,124 @@ function panelFiles(): { mcp: string; note: string } {
   return { mcp, note }
 }
 
+// ───── Model, effort and usage, from Claude Code's own status line ─────
+// Claude Code hands a status line command a JSON summary of the session after
+// each turn: the model, effort, context and the plan's 5-hour and weekly
+// limits. oneroof gives its panel's Claude a tiny script that saves that JSON,
+// so the panel can show it. Only for Claudes oneroof starts; the person's own
+// settings files aren't touched.
+
+const statusDir = (): string => join(app.getPath('userData'), 'claude-status')
+const slash = (p: string): string => p.replace(/\\/g, '/') // Git Bash eats backslashes
+
+function statusFiles(dir: string): { settings: string; out: string } {
+  const root = statusDir()
+  mkdirSync(root, { recursive: true })
+  const id = createHash('sha1').update(key(dir)).digest('hex').slice(0, 12)
+  const out = join(root, `${id}.json`)
+  const settings = join(root, `${id}.settings.json`)
+  let command: string
+  if (process.platform === 'win32') {
+    // Claude Code runs status lines through Git Bash or PowerShell; this works in both
+    const script = join(root, 'save-status.ps1')
+    writeFileSync(
+      script,
+      [
+        'param([string]$Out)',
+        '$raw = [Console]::In.ReadToEnd()',
+        'try { [IO.File]::WriteAllText($Out, $raw) } catch {}'
+      ].join('\r\n')
+    )
+    command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${slash(script)}" "${slash(out)}"`
+  } else {
+    const script = join(root, 'save-status.sh')
+    writeFileSync(script, 'cat > "$1"\n')
+    command = `sh "${script}" "${out}"`
+  }
+  writeFileSync(settings, JSON.stringify({ statusLine: { type: 'command', command } }))
+  return { settings, out }
+}
+
+export type ClaudeUsage = {
+  model?: string
+  effort?: string
+  fiveHour?: { percent: number; resetsAt?: number }
+  week?: { percent: number; resetsAt?: number }
+  context?: number // percent of the context window used
+  at: number
+}
+
+function readUsage(folder: string): ClaudeUsage | null {
+  const id = createHash('sha1').update(key(folder)).digest('hex').slice(0, 12)
+  let j: Record<string, unknown>
+  try {
+    j = JSON.parse(readFileSync(join(statusDir(), `${id}.json`), 'utf8')) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  const get = (path: string): unknown =>
+    path
+      .split('.')
+      .reduce<unknown>(
+        (v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined),
+        j
+      )
+  const num = (path: string): number | undefined => {
+    const v = get(path)
+    return typeof v === 'number' && isFinite(v) ? v : undefined
+  }
+  const limit = (name: string): ClaudeUsage['fiveHour'] => {
+    const percent = num(`rate_limits.${name}.used_percentage`)
+    if (percent === undefined) return undefined
+    const resets = num(`rate_limits.${name}.resets_at`)
+    return { percent, resetsAt: resets ? resets * 1000 : undefined }
+  }
+  const model = get('model.display_name')
+  const effort = get('effort.level')
+  return {
+    model: typeof model === 'string' ? model : undefined,
+    effort: typeof effort === 'string' ? effort : undefined,
+    fiveHour: limit('five_hour'),
+    week: limit('seven_day'),
+    context: num('context_window.used_percentage'),
+    at: Date.now()
+  }
+}
+
+// After a request: wait until Claude goes quiet, then say whether it finished or is asking something
+export function claudeSettled(
+  folder: string,
+  quietMs = 5000,
+  maxMs = 15 * 60_000
+): Promise<'done' | 'needs-you' | 'stopped' | 'timeout'> {
+  const k = key(folder)
+  const started = Date.now()
+  return new Promise((done) => {
+    const t = setInterval(() => {
+      const s = sessions.get(k)
+      const now = Date.now()
+      if (!s) {
+        clearInterval(t)
+        return done('stopped')
+      }
+      if (now - started > maxMs) {
+        clearInterval(t)
+        return done('timeout')
+      }
+      if (now - started < 4000 || now - s.lastOutput < quietMs) return
+      clearInterval(t)
+      // A question on screen (like permission to edit a file) means it's waiting for the person
+      // eslint-disable-next-line no-control-regex
+      const tail = s.buffer.slice(-4000).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+      done(
+        /Do you want|Would you like|\(y\/n\)|❯\s*1\.|Yes, and don/i.test(tail)
+          ? 'needs-you'
+          : 'done'
+      )
+    }, 1000)
+  })
+}
+
 export type PanelStatus = {
   found: boolean
   where?: string
@@ -141,6 +262,8 @@ function spawnClaude(
     files.mcp,
     '--allowedTools',
     EYES.join(','),
+    '--settings',
+    statusFiles(dir).settings,
     '--append-system-prompt-file',
     files.note,
     ...(prompt ? [prompt] : [])
@@ -159,13 +282,14 @@ function spawnClaude(
     env
   })
   const k = key(dir)
-  const s: Session = { proc, folder: dir, buffer: '', usedAt: Date.now() }
+  const s: Session = { proc, folder: dir, buffer: '', usedAt: Date.now(), lastOutput: Date.now() }
   const startedAt = Date.now()
   sessions.set(k, s)
   markUsed(dir)
   proc.onData((data) => {
     if (sessions.get(k) !== s) return
     s.buffer = (s.buffer + data).slice(-MAX_BUFFER)
+    s.lastOutput = Date.now()
     send('claude:data', { folder: dir, data })
   })
   proc.onExit(({ exitCode }) => {
@@ -222,6 +346,110 @@ function stopAll(): void {
   for (const s of [...sessions.values()]) stopClaude(s.folder)
 }
 
+// ───── The person's Claude account, as Claude Code itself reports it ─────
+// `claude auth status` prints JSON and exits 0 when signed in, 1 when not.
+// oneroof only reads it to show it in Settings; nothing about it is stored.
+
+export type ClaudeAccount = {
+  installed: boolean
+  signedIn: boolean
+  method?: string // claude.ai (a Pro or Max plan), api_key, oauth_token…
+  email?: string
+  plan?: string
+  error?: string
+}
+
+function runClaude(
+  args: string[],
+  ms: number
+): Promise<{ code: number | null; out: string; err: string }> {
+  const r = findClaude()
+  if (!r) return Promise.resolve({ code: null, out: '', err: "Claude Code isn't installed" })
+  return new Promise((done) => {
+    let out = ''
+    let err = ''
+    const p = spawn(r.command, [...r.prefix, ...args], { env: r.env, windowsHide: true })
+    const t = setTimeout(() => p.kill(), ms)
+    p.stdout?.on('data', (d) => (out += d))
+    p.stderr?.on('data', (d) => (err += d))
+    p.on('error', (e) => {
+      clearTimeout(t)
+      done({ code: null, out, err: e.message })
+    })
+    p.on('close', (code) => {
+      clearTimeout(t)
+      done({ code, out, err })
+    })
+  })
+}
+
+// The first string field whose name matches, anywhere in the JSON
+function findField(value: unknown, name: RegExp, depth = 0): string | undefined {
+  if (!value || typeof value !== 'object' || depth > 3) return undefined
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (name.test(k) && typeof v === 'string' && v) return v
+  }
+  for (const v of Object.values(value as Record<string, unknown>)) {
+    const found = findField(v, name, depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+async function claudeAccount(): Promise<ClaudeAccount> {
+  if (!findClaude()) return { installed: false, signedIn: false }
+  const { code, out, err } = await runClaude(['auth', 'status'], 15_000)
+  try {
+    const j = JSON.parse(out) as Record<string, unknown>
+    const method = typeof j.authMethod === 'string' ? j.authMethod : undefined
+    return {
+      installed: true,
+      signedIn: code === 0 && method !== 'none',
+      method,
+      email: findField(j, /email/i),
+      plan: findField(j, /subscription|plan/i)
+    }
+  } catch {
+    // An older Claude Code without `auth status`: it's installed, the rest is unknown
+    return {
+      installed: true,
+      signedIn: code === 0,
+      error: code === 0 ? undefined : err.trim().split('\n').pop()
+    }
+  }
+}
+
+// Sign in: Claude Code opens its own sign-in page in the browser and waits.
+// Resolves once it's done (or failed), with the account as it is then.
+let signingIn: ReturnType<typeof spawn> | null = null
+async function claudeSignIn(): Promise<ClaudeAccount> {
+  const r = findClaude()
+  if (!r) return { installed: false, signedIn: false }
+  signingIn?.kill()
+  const result = await new Promise<{ code: number | null; err: string }>((done) => {
+    let err = ''
+    const p = spawn(r.command, [...r.prefix, 'auth', 'login'], { env: r.env, windowsHide: true })
+    signingIn = p
+    const t = setTimeout(() => p.kill(), 10 * 60_000)
+    p.stdout?.on('data', (d) => (err += d))
+    p.stderr?.on('data', (d) => (err += d))
+    p.on('error', (e) => done({ code: null, err: e.message }))
+    p.on('close', (code) => {
+      clearTimeout(t)
+      done({ code, err })
+    })
+  })
+  signingIn = null
+  const account = await claudeAccount()
+  if (!account.signedIn && result.code !== 0) {
+    const last = result.err.trim().split(/\r?\n/).pop()
+    account.error = last
+      ? `${last} If it needs a terminal, open the Claude panel and type /login.`
+      : 'Sign-in didn’t finish. You can also open the Claude panel and type /login.'
+  }
+  return account
+}
+
 // Type a request into a project's Claude and press Enter
 function writePrompt(folder: string, text: string): void {
   const s = sessions.get(key(folder))
@@ -232,11 +460,17 @@ function writePrompt(folder: string, text: string): void {
   setTimeout(() => s.proc.write('\r'), 120) // after the text lands, like a person would
 }
 
-// Point and change, sent to Claude: start it if needed, then ask
-export function askClaude(folder: string, request: string): void {
+// Point and change, sent to Claude: start it if needed, then ask. Claude works in
+// the project folder; when the website lives in a subfolder (frontend/), it's told so.
+export function askClaude(folder: string, request: string, siteFolder?: string | null): void {
+  const sub =
+    siteFolder && resolve(siteFolder) !== resolve(folder)
+      ? relative(resolve(folder), resolve(siteFolder)).split(sep).join('/')
+      : ''
+  const where = sub && !sub.startsWith('..') ? ` The website is in the ${sub}/ folder.` : ''
   sendToClaude(
     folder,
-    `I circled something in oneroof's live preview and said: "${request}". Use get_selection to see what I circled, make the change, then check it with look_at_preview.`
+    `I circled something in oneroof's live preview and said: "${request}".${where} Use get_selection to see what I circled, make the change, then check it with look_at_preview.`
   )
 }
 
@@ -244,8 +478,9 @@ export function askClaude(folder: string, request: string): void {
 export function sendToClaude(folder: string, prompt: string): void {
   if (!findClaude())
     throw new Error("Claude Code isn't installed yet. Open the Claude panel to install it")
-  send('claude:open', { folder: resolve(folder) }) // the main window shows the panel
+  // Start first: if Claude can't start, the person sees why instead of an idle panel
   startClaude(folder, 100, 30, prompt)
+  send('claude:open', { folder: resolve(folder) }) // the main window shows the panel
 }
 
 // One click to install Claude Code: Anthropic's own installer, exactly as its
@@ -309,6 +544,22 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 export function registerClaudePanelIpc(): void {
   ipcMain.handle('claude:status', (_e, folder: unknown) => panelStatus(str(folder) || undefined))
+  ipcMain.handle('claude:account', () => cachedAccount('claude', claudeAccount, 30_000))
+  ipcMain.handle('claude:usage', (_e, folder: unknown) =>
+    str(folder) ? readUsage(str(folder)) : null
+  )
+  ipcMain.handle('claude:sign-in', () =>
+    claudeSignIn().finally(() => announceAccounts('claude'))
+  )
+  ipcMain.handle('claude:cancel-sign-in', () => {
+    signingIn?.kill()
+    signingIn = null
+  })
+  ipcMain.handle('claude:sign-out', async () => {
+    await runClaude(['auth', 'logout'], 20_000)
+    announceAccounts('claude')
+    return claudeAccount()
+  })
   ipcMain.handle('claude:buffer', (_e, folder: unknown) =>
     str(folder) ? (sessions.get(key(str(folder)))?.buffer ?? '') : ''
   )

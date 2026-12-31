@@ -40,6 +40,25 @@ function AiSection(): React.JSX.Element {
   )
 }
 
+// Closing oneroof's window keeps it in the tray, so the quick tab still opens.
+// This (or Ctrl+Q, or the tray icon) closes it for real.
+function QuitRow(): React.JSX.Element {
+  return (
+    <div className="settings-row">
+      <div className="settings-row-text">
+        <strong>Quit oneroof</strong>
+        <span>
+          Closing the window keeps oneroof running in the tray, so the quick tab still opens. This
+          closes it completely. Shortcut: Ctrl+Q.
+        </span>
+      </div>
+      <button className="btn btn--secondary" onClick={() => window.oneroof.quick.quit()}>
+        Quit
+      </button>
+    </div>
+  )
+}
+
 type Section = {
   id: string
   title: string
@@ -55,8 +74,13 @@ const GROUPS: Section[][] = [
       id: 'general',
       title: 'General',
       Icon: SlidersIcon,
-      keywords: 'quick tab shortcut keyboard hover pill sound blub',
-      body: () => <QuickSettings />
+      keywords: 'quick tab shortcut keyboard hover pill sound blub quit close exit tray',
+      body: () => (
+        <>
+          <QuickSettings />
+          <QuitRow />
+        </>
+      )
     },
     {
       id: 'appearance',

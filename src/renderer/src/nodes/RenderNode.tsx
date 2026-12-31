@@ -79,11 +79,16 @@ export default function RenderNode({ id, data }: NodeProps<RenderNodeType>): Rea
   const codeNodes = useNodesData<Node<CodeData>>(ghIn.map((c) => c.source))
   const folder = codeNodes.find((n) => n.type === 'code')?.data.folderPath
 
+  // Signed in? On first render, and whenever someone signs in or out anywhere
   useEffect(() => {
-    window.oneroof.render
-      .getUser()
-      .then((u) => setAuth(u ? { status: 'signed-in', name: u.name } : { status: 'signed-out' }))
-      .catch(() => setAuth({ status: 'signed-out' }))
+    const load = (): void => {
+      window.oneroof.render
+        .getUser()
+        .then((u) => setAuth(u ? { status: 'signed-in', name: u.name } : { status: 'signed-out' }))
+        .catch(() => setAuth({ status: 'signed-out' }))
+    }
+    load()
+    return window.oneroof.accounts.onChanged((s) => s === 'render' && load())
   }, [])
 
   // Fill in sensible defaults from the repo and the folder's files

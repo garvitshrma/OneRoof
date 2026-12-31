@@ -439,7 +439,7 @@ export default function ChangesPanel({
 
   const count = files.length
   return (
-    <aside className={`changes-panel${open ? ' is-wide' : ''}`} aria-label="Changes">
+    <aside className={`changes-panel nokey nowheel${open ? ' is-wide' : ''}`} aria-label="Changes">
       <header className="chg-head">
         <div className="chg-title">
           <strong>Changes</strong>

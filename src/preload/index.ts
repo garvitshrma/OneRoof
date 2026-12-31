@@ -66,6 +66,13 @@ const api = {
     prompt: (folder: string, text: string) => ipcRenderer.invoke('claude:prompt', folder, text),
     install: () => ipcRenderer.invoke('claude:install'),
     installPage: () => ipcRenderer.invoke('claude:install-page'),
+    // The person's Claude account, read from Claude Code itself (claude auth status)
+    account: () => ipcRenderer.invoke('claude:account'),
+    // Model, effort and plan usage, from Claude Code's status line (null until its first turn)
+    usage: (folder: string) => ipcRenderer.invoke('claude:usage', folder),
+    signIn: () => ipcRenderer.invoke('claude:sign-in'),
+    cancelSignIn: () => ipcRenderer.invoke('claude:cancel-sign-in'),
+    signOut: () => ipcRenderer.invoke('claude:sign-out'),
     on: (
       event: 'data' | 'exit' | 'open' | 'started' | 'install-progress',
       callback: (payload: unknown) => void
@@ -74,6 +81,17 @@ const api = {
       const listener = (_e: Electron.IpcRendererEvent, payload: unknown): void => callback(payload)
       ipcRenderer.on(channel, listener)
       return () => ipcRenderer.removeListener(channel, listener)
+    }
+  },
+  // Someone signed in or out of GitHub, Vercel or Render (in any window)
+  accounts: {
+    onChanged: (callback: (service: 'github' | 'vercel' | 'render' | 'claude') => void) => {
+      const listener = (
+        _e: Electron.IpcRendererEvent,
+        service: 'github' | 'vercel' | 'render' | 'claude'
+      ): void => callback(service)
+      ipcRenderer.on('accounts:changed', listener)
+      return () => ipcRenderer.removeListener('accounts:changed', listener)
     }
   },
   // The Changes panel: what changed since the last save to GitHub (src/main/changes.ts)
@@ -281,6 +299,7 @@ const api = {
     finishSignIn: () => ipcRenderer.invoke('github:finish-sign-in'),
     cancelSignIn: () => ipcRenderer.invoke('github:cancel-sign-in'),
     signOut: () => ipcRenderer.invoke('github:sign-out'),
+    signedOutReason: () => ipcRenderer.invoke('github:signed-out-reason'),
     push: (request: unknown) => ipcRenderer.invoke('github:push', request),
     getCredit: () => ipcRenderer.invoke('github:get-credit'),
     setCredit: (on: boolean) => ipcRenderer.invoke('github:set-credit', on),

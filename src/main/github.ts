@@ -2,6 +2,7 @@ import { bringBack, openInBrowser } from './browser-sign-in'
 import { BrowserWindow, clipboard, ipcMain, safeStorage, app } from 'electron'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { announceAccounts, cachedAccount } from './accounts'
 
 // Public OAuth App ID. Safe to ship inside the app: device flow needs no secret.
 const CLIENT_ID = 'Ov23li8tgdZpXiUl5Tzj'
@@ -36,6 +37,41 @@ function loadToken(): string | null {
   } catch {
     return null
   }
+}
+
+// Why oneroof stopped being signed in, when the person didn't sign out. GitHub
+// keeps only the 10 newest sign-ins per app and person and cancels older ones,
+// so signing in again and again (test builds, Start fresh) ends older sign-ins.
+type SignedOut = { reason: 'revoked' | 'unreadable'; at: number }
+const signedOutFile = (): string => join(app.getPath('userData'), 'github-signed-out.json')
+
+function noteSignedOut(reason: SignedOut['reason']): void {
+  try {
+    writeFileSync(signedOutFile(), JSON.stringify({ reason, at: Date.now() }))
+  } catch {
+    /* only a note */
+  }
+}
+
+function forgetSignedOut(): void {
+  try {
+    if (existsSync(signedOutFile())) unlinkSync(signedOutFile())
+  } catch {
+    /* only a note */
+  }
+}
+
+function signedOutReason(): string | null {
+  let note: SignedOut
+  try {
+    note = JSON.parse(readFileSync(signedOutFile(), 'utf8')) as SignedOut
+  } catch {
+    return null
+  }
+  const when = new Date(note.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  return note.reason === 'revoked'
+    ? `GitHub ended oneroof's sign-in (${when}). GitHub keeps only the 10 newest sign-ins per app, so signing in many times, like in test builds, ends older ones. It can also happen if oneroof's access was removed on GitHub. Signing in again fixes it.`
+    : `oneroof couldn't read its saved GitHub sign-in on this computer (${when}). Signing in again fixes it.`
 }
 
 function clearToken(): void {
@@ -146,11 +182,29 @@ async function pollForToken(): Promise<string> {
 
 export function registerGithubIpc(): void {
   // Who is signed in? (null if nobody, or if the saved token stopped working)
-  ipcMain.handle('github:get-user', async () => {
+  ipcMain.handle('github:get-user', () => cachedAccount('github', currentUser))
+
+  async function currentUser(): Promise<Awaited<ReturnType<typeof fetchUser>>> {
     const token = loadToken()
-    if (!token) return null
-    return fetchUser(token)
-  })
+    if (!token) {
+      // A saved sign-in this computer can't open any more
+      if (existsSync(tokenFile())) {
+        noteSignedOut('unreadable')
+        clearToken()
+      }
+      return null
+    }
+    const user = await fetchUser(token)
+    if (!user) {
+      // GitHub said this sign-in no longer works (401): note why, and drop it
+      noteSignedOut('revoked')
+      clearToken()
+    }
+    return user
+  }
+
+  // Why oneroof isn't signed in any more, in words (null: never signed in, or signed out on purpose)
+  ipcMain.handle('github:signed-out-reason', () => signedOutReason())
 
   // Step 1: get a code, copy it, and open GitHub's page in the user's own browser
   // (they're usually signed in to GitHub there already)
@@ -173,6 +227,8 @@ export function registerGithubIpc(): void {
     try {
       const token = await pollForToken()
       saveToken(token)
+      forgetSignedOut()
+      announceAccounts('github')
       bringBack(session?.appWindow)
       return await fetchUser(token)
     } finally {
@@ -186,5 +242,7 @@ export function registerGithubIpc(): void {
 
   ipcMain.handle('github:sign-out', () => {
     clearToken()
+    forgetSignedOut()
+    announceAccounts('github')
   })
 }

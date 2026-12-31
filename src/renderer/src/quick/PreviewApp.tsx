@@ -343,9 +343,14 @@ export default function PreviewPane({
                   Desktop apps open their own window, so look for it on your taskbar. Its output and
                   any errors show here.
                 </p>
-                <button className="btn btn--secondary" onClick={() => act('restart')}>
-                  Restart the app
-                </button>
+                <div className="qpv-card-actions">
+                  <button className="btn btn--secondary" onClick={() => act('stop')}>
+                    Close the app
+                  </button>
+                  <button className="btn btn--secondary" onClick={() => act('restart')}>
+                    Restart the app
+                  </button>
+                </div>
               </div>
             )}
             {s?.mode === 'desktop' && s.status === 'stopped' && !s.error && (

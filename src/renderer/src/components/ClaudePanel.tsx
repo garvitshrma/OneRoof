@@ -43,6 +43,115 @@ const sameFolder = (a: unknown, b: string | null): boolean => {
 const folderOf = (payload: unknown): unknown =>
   payload && typeof payload === 'object' ? (payload as { folder?: unknown }).folder : undefined
 
+// The model and effort choices, as Claude Code's /model and /effort accept them
+const MODELS: Array<[string, string]> = [
+  ['opus', 'Opus'],
+  ['sonnet', 'Sonnet'],
+  ['haiku', 'Haiku'],
+  ['opusplan', 'Opus plans, Sonnet builds'],
+  ['default', 'My plan’s default']
+]
+const EFFORTS: Array<[string, string]> = [
+  ['low', 'Low'],
+  ['medium', 'Medium'],
+  ['high', 'High'],
+  ['xhigh', 'Extra high'],
+  ['max', 'Max']
+]
+type Usage = Awaited<ReturnType<typeof window.oneroof.claude.usage>>
+
+const resets = (ms?: number): string => {
+  if (!ms) return ''
+  const d = new Date(ms)
+  const today = new Date().toDateString() === d.toDateString()
+  return today
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { weekday: 'short', hour: 'numeric' })
+}
+
+// Model, effort and how much of the plan is used, right by the message box
+function ClaudeMeta({ folder, running }: { folder: string; running: boolean }): React.JSX.Element {
+  const [usage, setUsage] = useState<Usage>(null)
+  useEffect(() => {
+    const load = (): void => {
+      window.oneroof.claude
+        .usage(folder)
+        .then(setUsage)
+        .catch(() => {})
+    }
+    load()
+    const t = setInterval(load, 3000)
+    return () => clearInterval(t)
+  }, [folder])
+
+  // Typed into Claude like a person would: /model sonnet, /effort high
+  const tell = (command: string): void => {
+    void window.oneroof.claude.prompt(folder, command)
+  }
+  const limit = (
+    name: string,
+    l?: { percent: number; resetsAt?: number }
+  ): React.JSX.Element | null =>
+    l ? (
+      <span
+        className={`claude-chip${l.percent >= 80 ? ' is-high' : ''}`}
+        title={l.resetsAt ? `Resets ${resets(l.resetsAt)}` : undefined}
+      >
+        {name} {Math.round(l.percent)}%
+        {l.resetsAt && l.percent >= 50 ? <small> · resets {resets(l.resetsAt)}</small> : null}
+      </span>
+    ) : null
+
+  return (
+    <div className="claude-meta">
+      <label className="claude-pick" title="Which Claude model answers">
+        <select
+          value=""
+          disabled={!running}
+          onChange={(e) => e.target.value && tell(`/model ${e.target.value}`)}
+          aria-label="Model"
+        >
+          <option value="" disabled hidden>
+            {usage?.model ?? 'Model'}
+          </option>
+          {MODELS.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="claude-pick" title="How hard Claude thinks before answering">
+        <select
+          value=""
+          disabled={!running}
+          onChange={(e) => e.target.value && tell(`/effort ${e.target.value}`)}
+          aria-label="Effort"
+        >
+          <option value="" disabled hidden>
+            {usage?.effort
+              ? `${EFFORTS.find(([id]) => id === usage.effort)?.[1] ?? usage.effort} effort`
+              : 'Effort'}
+          </option>
+          {EFFORTS.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="claude-meta-gap" />
+      {limit('5-hour', usage?.fiveHour)}
+      {limit('Week', usage?.week)}
+      {usage?.context !== undefined && (
+        <span className="claude-chip" title="How full Claude's memory of this conversation is">
+          Context {Math.round(usage.context)}%
+        </span>
+      )}
+    </div>
+  )
+}
+
 const FONT = "'Recursive Mono Casual', 'Cascadia Mono', Consolas, monospace"
 
 const css = (name: string): string =>
@@ -381,6 +490,7 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
       >
         <div className="claude-term-inner" ref={host} style={{ height: 'calc(100% - 16px)' }} />
       </div>
+      {status?.found && folder && <ClaudeMeta folder={folder} running={!!status.running} />}
       {status?.found && folder && (
         <form
           className="claude-ask"

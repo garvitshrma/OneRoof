@@ -6,6 +6,7 @@ import { join } from 'path'
 import { serverCall, ServerSaid } from './oneroof-server'
 import { isPickedFolder } from './folders'
 import { diagnose, diagnoses, localKeyNames } from './deploy-rules'
+import { announceAccounts, cachedAccount } from './accounts'
 
 // Everything Vercel-related goes through this module (abstraction boundary).
 //
@@ -508,7 +509,7 @@ export async function latestDeployment(projectId: string): Promise<LatestDeploym
 }
 
 export function registerVercelIpc(): void {
-  ipcMain.handle('vercel:get-user', () => whoami())
+  ipcMain.handle('vercel:get-user', () => cachedAccount('vercel', whoami))
 
   // Step 1: open Vercel's Connect page for the oneroof integration
   ipcMain.handle('vercel:start-sign-in', async (event) => {
@@ -546,7 +547,9 @@ export function registerVercelIpc(): void {
       token = null
       writeFileSync(vercelUserFile(), JSON.stringify({ username: '' }))
       bringBack(session.appWindow)
-      return await whoami()
+      const user = await whoami()
+      announceAccounts('vercel')
+      return user
     } finally {
       if (pending === session) pending = null
     }
@@ -560,6 +563,7 @@ export function registerVercelIpc(): void {
   ipcMain.handle('vercel:sign-out', async () => {
     await serverCall('/v1/vercel/disconnect').catch(() => null)
     forgetVercel()
+    announceAccounts('vercel')
   })
 
   ipcMain.handle('vercel:latest-deployment', (_event, projectId: string) =>
