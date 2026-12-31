@@ -27,6 +27,8 @@ import { BlockBoundary } from './components/BlockBoundary'
 import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import ClaudePanel from './components/ClaudePanel'
+import ChangesPanel from './components/ChangesPanel'
+import { setChangesOpen, useChanges } from './stores/changes'
 import { setClaudeOpen, useClaude } from './stores/claude'
 import Logo from './components/Logo'
 import SetupWizard, { type SetupStart } from './components/SetupWizard'
@@ -892,11 +894,15 @@ function Canvas({
       nodes.find((n) => n.type === 'code' && (n.data as { folderPath?: string }).folderPath)
         ?.data as { folderPath?: string } | undefined
     )?.folderPath ?? null
+  // The Changes panel compares this project's folder with its last save, and saves through its GitHub block
+  const changesOpen = useChanges((s) => s.open)
+  const githubId = nodes.find((n) => n.type === 'github')?.id ?? null
   // Point and change can hand a request to Claude: show the panel
   useEffect(
     () =>
       window.oneroof.claude.on('open', () => {
         setOpen(false)
+        setChangesOpen(false)
         setClaudeOpen(true)
       }),
     []
@@ -909,6 +915,16 @@ function Canvas({
       if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault()
         setPanel((p) => (p === 'settings' ? null : 'settings'))
+      }
+      // Ctrl+Shift+G shows the changes, like VS Code's source control
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault()
+        const show = !useChanges.getState().open
+        if (show) {
+          setOpen(false)
+          setClaudeOpen(false)
+        }
+        setChangesOpen(show)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1057,6 +1073,11 @@ function Canvas({
       <BlockBoundary name="AI">
         <AiDock nodes={nodes} edges={edges} />
       </BlockBoundary>
+      {changesOpen && (
+        <BlockBoundary name="Changes">
+          <ChangesPanel key={projectFolder ?? 'none'} folder={projectFolder} githubId={githubId} />
+        </BlockBoundary>
+      )}
       {claudeOpen && (
         <BlockBoundary name="Claude">
           {/* One terminal per project: each project has its own Claude */}

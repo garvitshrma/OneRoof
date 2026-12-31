@@ -76,6 +76,18 @@ const api = {
       return () => ipcRenderer.removeListener(channel, listener)
     }
   },
+  // The Changes panel: what changed since the last save to GitHub (src/main/changes.ts)
+  changes: {
+    list: (folder: string) => ipcRenderer.invoke('changes:list', folder),
+    file: (folder: string, path: string) => ipcRenderer.invoke('changes:file', folder, path),
+    save: (folder: string, path: string, text: string) =>
+      ipcRenderer.invoke('changes:save', folder, path, text),
+    undo: (folder: string, path: string) => ipcRenderer.invoke('changes:undo', folder, path),
+    openInEditor: (folder: string, path: string) =>
+      ipcRenderer.invoke('changes:open-in-editor', folder, path),
+    askClaude: (folder: string, path: string, question?: string) =>
+      ipcRenderer.invoke('changes:ask-claude', folder, path, question)
+  },
   updates: {
     get: () => ipcRenderer.invoke('update:get'),
     check: () => ipcRenderer.invoke('update:check'),

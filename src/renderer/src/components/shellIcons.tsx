@@ -196,3 +196,13 @@ export const ClaudeIcon = ({ size = 16 }: P): React.JSX.Element => (
     />
   </svg>
 )
+
+// The Changes panel: a page with a plus and a minus
+export const ChangesIcon = ({ size = 16 }: P): React.JSX.Element =>
+  svg(
+    size,
+    <>
+      <path d="M4 1.75h5.25L12.5 5v8.25a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.75a1 1 0 0 1 1-1z" />
+      <path d="M9 1.75V5.25h3.5M7.75 6.75v3.5M6 8.5h3.5M6 12h3.5" />
+    </>
+  )

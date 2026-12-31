@@ -28,6 +28,7 @@
     "@xyflow/react": "^13.1.0",
     "electron-updater": "^6.8.11",
     "isomorphic-git": "^1.45.16",
+    "monaco-editor": "^0.58.0",
     "node-pty": "^1.1.0",
     "simple-icons": "^16.42.0",
     "zod": "^4.6.7",

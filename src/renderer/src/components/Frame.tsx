@@ -6,9 +6,11 @@ import Logo from './Logo'
 import type { ProjectsApi } from '../App'
 import { useRuns } from '../stores/runs'
 import { setClaudeOpen, useClaude } from '../stores/claude'
+import { setChangesOpen, useChanges } from '../stores/changes'
 import {
   ActivityIcon,
   CanvasIcon,
+  ChangesIcon,
   ClaudeIcon,
   GearIcon,
   PlusIcon,
@@ -81,6 +83,7 @@ export function TopBar({
   useSyncExternalStore(cmd.subscribe, cmd.historyVersion)
   const aiOpen = useAi((s) => s.open)
   const claudeOpen = useClaude((s) => s.open)
+  const changesOpen = useChanges((s) => s.open)
   const saveText = { saved: 'Saved', saving: 'Saving…', error: "Couldn't save" }[saveState]
 
   return (
@@ -171,9 +174,27 @@ export function TopBar({
           <PlusIcon />
         </button>
         <button
+          className={`icon-btn${changesOpen ? ' is-on' : ''}`}
+          onClick={() => {
+            if (!changesOpen) {
+              setOpen(false) // one side panel at a time
+              setClaudeOpen(false)
+            }
+            setChangesOpen(!changesOpen)
+          }}
+          aria-pressed={changesOpen}
+          aria-label="Changes"
+          data-tip="Changes since your last save (Ctrl+Shift+G)"
+        >
+          <ChangesIcon />
+        </button>
+        <button
           className={`icon-btn${claudeOpen ? ' is-on' : ''}`}
           onClick={() => {
-            if (!claudeOpen) setOpen(false) // one side panel at a time
+            if (!claudeOpen) {
+              setOpen(false) // one side panel at a time
+              setChangesOpen(false)
+            }
             setClaudeOpen(!claudeOpen)
           }}
           aria-pressed={claudeOpen}

@@ -19,6 +19,25 @@ type ClaudePanelStatus = {
   others: number
 }
 
+// The Changes panel (see src/main/changes.ts)
+type ChangedFile = {
+  path: string
+  kind: 'added' | 'changed' | 'removed'
+  added: number
+  removed: number
+  binary?: boolean
+  secret?: boolean
+}
+type FileVersions = {
+  path: string
+  kind: ChangedFile['kind']
+  before: string | null
+  after: string | null
+  binary?: boolean
+  secret?: boolean
+  tooBig?: boolean
+}
+
 type UpdateInfo = {
   state: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error'
   version?: string // the new version (downloading, ready)
@@ -243,6 +262,14 @@ declare global {
   interface Window {
     electron: ElectronAPI
     oneroof: {
+      changes: {
+        list: (folder: string) => Promise<{ noGit: boolean; files: ChangedFile[] }>
+        file: (folder: string, path: string) => Promise<FileVersions>
+        save: (folder: string, path: string, text: string) => Promise<void>
+        undo: (folder: string, path: string) => Promise<void>
+        openInEditor: (folder: string, path: string) => Promise<string>
+        askClaude: (folder: string, path: string, question?: string) => Promise<void>
+      }
       pickFolder: () => Promise<FolderInfo | null>
       folderInfo: (
         folderPath: string

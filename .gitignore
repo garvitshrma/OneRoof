@@ -11,3 +11,4 @@ out
 
 # TypeScript build cache
 *.tsbuildinfo
+_to_delete/
