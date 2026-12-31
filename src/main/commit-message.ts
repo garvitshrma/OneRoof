@@ -190,11 +190,12 @@ function importance(c: Change): number {
   return c.kind === 'added' ? 0 : 1
 }
 
-type Described = { summary: string; addedLines: Map<string, string[]> }
+type Described = { summary: string; addedLines: Map<string, string[]>; lines: number }
 
 async function describeChanges(dir: string, changes: Change[]): Promise<Described> {
   const parts: string[] = []
   const addedLines = new Map<string, string[]>()
+  let total = 0 // changed lines in all, counted before anything is cut
   // Every file gets a fair share of the space, so ten files are all seen
   const perFile = Math.max(250, Math.floor(MAX_PROMPT_CHARS / changes.length))
   let size = 0
@@ -211,6 +212,7 @@ async function describeChanges(dir: string, changes: Change[]): Promise<Describe
       if (after !== null) {
         const before = c.kind === 'changed' ? ((await readHead(dir, c.path)) ?? '') : ''
         const lines = roughDiff(before, after)
+        total += lines.length
         addedLines.set(
           c.path,
           lines.filter((l) => l.startsWith('+ ')).map((l) => l.slice(2))
@@ -234,7 +236,7 @@ async function describeChanges(dir: string, changes: Change[]): Promise<Describe
     parts.push(section)
     size += section.length
   }
-  return { summary: parts.join('\n\n'), addedLines }
+  return { summary: parts.join('\n\n'), addedLines, lines: total }
 }
 
 // --- The message ---
@@ -247,15 +249,32 @@ First line: under 60 characters, starting with a verb like Add, Fix, Improve, Up
 Good: "Show prices in rupees on the menu page"  "Fix the menu not opening on phones"  "Add a contact form to the home page"
 Bad: "Add formatPrice and CurrencyContext"  "Update UI components and checkout flow"
 
-If the change is big (4 or more files), add a blank line and 2 or 3 short lines starting with "- ", each one thing a person would notice, in the same plain words.
+Only say what the changed lines show. Never guess at things you can't see in them, like how the page is ordered, how fast it is, or how it looks, and never pad a note with extra points.
+
+The changes start with their size. A small change gets the first line and nothing else.
+Only when it says the change is big, you may add a blank line and 2 or 3 short lines starting with "- ", each a different thing the changed lines really show, in the same plain words.
 Good: "- Orders now show the delivery time"
-Bad: "- Add deliveryEta field to OrderCard props"
+Bad: "- Add deliveryEta field to OrderCard props"  "- The list now shows the newest first" (when nothing about the order changed)
 Never copy these examples: describe the actual changes.
 
 No quotes, no full stop at the end of the first line, no prefixes like "feat:", no emoji, nothing else.`
 
-// Keeps the subject line (and any "- " bullets) and strips what models add around them
-function tidy(answer: string): string | null {
+// Big enough for a few "- " lines under the first one? Several files AND a
+// real amount of changed lines. A date fix across one file is one line of note.
+export function isBigChange(files: number, lines: number): boolean {
+  return files >= 4 && lines >= 20
+}
+
+function sizeLine(files: number, lines: number): string {
+  const what = `${files} file${files === 1 ? '' : 's'}, ${lines} changed line${lines === 1 ? '' : 's'}`
+  return isBigChange(files, lines)
+    ? `Size: a big change (${what}). Add 2 or 3 "- " lines only if they say different things the changed lines show.`
+    : `Size: a small change (${what}). Write only the first line, with no "- " lines.`
+}
+
+// Keeps the subject line (and any "- " bullets) and strips what models add
+// around them. A small change keeps only the first line, whatever the AI sent.
+function tidy(answer: string, allowBullets = true): string | null {
   const lines = answer
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```[a-z]*/gi, '')
@@ -286,7 +305,7 @@ function tidy(answer: string): string | null {
   if (clean.length < 3) return null
   const capped = clean.length > 72 ? clean.slice(0, 71).trimEnd() + '…' : clean
   const subject = capped[0].toUpperCase() + capped.slice(1)
-  return bullets.length ? `${subject}\n\n${bullets.join('\n')}` : subject
+  return allowBullets && bullets.length ? `${subject}\n\n${bullets.join('\n')}` : subject
 }
 
 export type WrittenMessage = {
@@ -298,19 +317,23 @@ export type WrittenMessage = {
 
 export async function writeCommitMessage(dir: string, changes: Change[]): Promise<WrittenMessage> {
   if (changes.length === 0) return { message: ruleMessage(changes), by: 'rules' }
-  let described: Described = { summary: '', addedLines: new Map() }
+  let described: Described = { summary: '', addedLines: new Map(), lines: 0 }
   let why: string
   try {
     described = await describeChanges(dir, changes)
+    const big = isBigChange(changes.length, described.lines)
+    // The size goes first, so the AI (here or on the oneroof server) knows
+    // whether a note of one line is all this change needs
+    const summary = `${sizeLine(changes.length, described.lines)}\n\n${described.summary}`
     // ONEROOF_IGNORE_AI_KEY=1 tests the oneroof server even with an AI key set up
     let answer = process.env.ONEROOF_IGNORE_AI_KEY
       ? null
-      : await quickAnswer(SYSTEM, `Changes:\n\n${described.summary}`)
+      : await quickAnswer(SYSTEM, `Changes:\n\n${summary}`)
     // No AI key of their own: the oneroof server writes it, when it's set up
-    if (answer === null && hasServer()) answer = await serverCommitNote(described.summary)
+    if (answer === null && hasServer()) answer = await serverCommitNote(summary)
     if (answer === null) why = 'No AI is set up, so the note comes from file names'
     else {
-      const message = tidy(answer)
+      const message = tidy(answer, big)
       if (message) return { message, by: 'ai' }
       why = 'The AI sent an empty answer, so the note comes from file names'
     }

@@ -27,6 +27,9 @@ import { setSecret } from './secrets'
 import { mainWindowRef } from './quick'
 import { writeJsonAtomic } from './storage'
 
+// localhost, 127.0.0.1 or [::1], any port: a dev server on this computer
+const LOCAL_ADDRESS = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i
+
 // Live preview: oneroof runs the project on this computer and shows it inside
 // the quick tab, which grows into a bigger panel for it, so you can watch it
 // change while an AI (or you) edits it. Node projects run their own dev script (Vite,
@@ -927,13 +930,18 @@ function ensureSite(): WebContentsView | null {
   holdKeys(wc)
   // Links that leave the project open in the normal browser
   wc.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    // Links to the project itself, or to another server on this computer, stay out of the browser
+    if (/^https?:\/\//.test(url) && !LOCAL_ADDRESS.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (e, url) => {
     const origin = viewState()?.url ? new URL(viewState()!.url!).origin : null
     if (origin && url.startsWith(origin)) return
     e.preventDefault()
+    // An address on this computer is another project's dev server: usually the
+    // page shown before a switch, reloading itself as its server stops or
+    // restarts. It never goes to the browser (that opened tabs by surprise).
+    if (LOCAL_ADDRESS.test(url)) return
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
   })
   // Errors in the page count too: an AI can read them with get_preview

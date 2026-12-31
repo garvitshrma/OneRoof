@@ -46,9 +46,12 @@ First line: under 60 characters, starting with a verb like Add, Fix, Improve, Up
 Good: "Show prices in rupees on the menu page"  "Fix the menu not opening on phones"  "Add a contact form to the home page"
 Bad: "Add formatPrice and CurrencyContext"  "Update UI components and checkout flow"
 
-If the change is big (4 or more files), add a blank line and 2 or 3 short lines starting with "- ", each one thing a person would notice, in the same plain words.
+Only say what the changed lines show. Never guess at things you can't see in them, like how the page is ordered, how fast it is, or how it looks, and never pad a note with extra points.
+
+The changes start with their size. A small change gets the first line and nothing else.
+Only when it says the change is big, you may add a blank line and 2 or 3 short lines starting with "- ", each a different thing the changed lines really show, in the same plain words.
 Good: "- Orders now show the delivery time"
-Bad: "- Add deliveryEta field to OrderCard props"
+Bad: "- Add deliveryEta field to OrderCard props"  "- The list now shows the newest first" (when nothing about the order changed)
 Never copy these examples: describe the actual changes.
 
 No quotes, no full stop at the end of the first line, no prefixes like "feat:", no emoji, nothing else.`
