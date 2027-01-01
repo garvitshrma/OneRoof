@@ -6,7 +6,6 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  MiniMap,
   useNodesState,
   useEdgesState,
   type Node,
@@ -66,22 +65,6 @@ const nodeTypes = {
   ghost: GhostNode,
   area: AreaNode
 }
-
-// Mini-map dots use each block's type colour
-const minimapColor = (node: Node): string =>
-  node.type === 'code'
-    ? '#E0A458'
-    : node.type === 'github'
-      ? '#A393EB'
-      : node.type === 'vercel'
-        ? '#5CC8D6'
-        : node.type === 'secrets'
-          ? '#E98AA8'
-          : node.type === 'render'
-            ? '#C9D46A'
-            : node.type === 'area'
-              ? 'rgba(255, 255, 255, 0.04)'
-              : '#5B6B85'
 
 type SavedCanvas = NonNullable<Awaited<ReturnType<typeof window.oneroof.canvas.load>>>
 
@@ -912,7 +895,7 @@ function Canvas({
     )?.folderPath ?? null
   // The Changes panel compares this project's folder with its last save, and saves through its GitHub block
   const changesOpen = useChanges((s) => s.open)
-  // The terminal drawer sits under the canvas, in this project's folder
+  // The terminal drawer sits under the canvas, in this project's folder: small until opened
   const terminalOpen = useTerminal((s) => s.open)
   const terminalHeight = useTerminal((s) => s.height)
   const githubId = nodes.find((n) => n.type === 'github')?.id ?? null
@@ -921,7 +904,6 @@ function Canvas({
     () =>
       window.oneroof.claude.on('open', () => {
         setOpen(false)
-        setChangesOpen(false)
         setClaudeOpen(true)
       }),
     []
@@ -948,12 +930,7 @@ function Canvas({
       // Ctrl+Shift+G shows the changes, like VS Code's source control
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
         e.preventDefault()
-        const show = !useChanges.getState().open
-        if (show) {
-          setOpen(false)
-          setClaudeOpen(false)
-        }
-        setChangesOpen(show)
+        setChangesOpen(!useChanges.getState().open)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1026,8 +1003,8 @@ function Canvas({
       />
 
       <main
-        className={`canvas-area${terminalOpen ? ' has-terminal' : ''}`}
-        style={{ '--term-h': `${terminalHeight}px` } as React.CSSProperties}
+        className="canvas-area has-terminal"
+        style={{ '--term-h': terminalOpen ? `${terminalHeight}px` : '44px' } as React.CSSProperties}
       >
         <ReactFlow
           nodes={shownNodes}
@@ -1055,7 +1032,6 @@ function Canvas({
             color={theme === 'light' ? '#cfcfd6' : '#2c2c31'}
           />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
         </ReactFlow>
 
         {panel === 'projects' && (
@@ -1090,11 +1066,39 @@ function Canvas({
             onProgress={onProgress}
           />
         </BlockBoundary>
-        {terminalOpen && (
-          <BlockBoundary name="Terminal">
-            <TerminalDrawer key={projectFolder ?? 'none'} folder={projectFolder} />
+        {/* The Changes view takes the canvas's place; the switch goes between them */}
+        {changesOpen && (
+          <BlockBoundary name="Changes">
+            <ChangesPanel
+              key={projectFolder ?? 'none'}
+              folder={projectFolder}
+              githubId={githubId}
+            />
           </BlockBoundary>
         )}
+        <div className="view-switch" role="tablist" aria-label="View">
+          <button
+            role="tab"
+            aria-selected={!changesOpen}
+            className={!changesOpen ? 'is-on' : ''}
+            onClick={() => setChangesOpen(false)}
+          >
+            Canvas
+          </button>
+          <button
+            role="tab"
+            aria-selected={changesOpen}
+            className={changesOpen ? 'is-on' : ''}
+            onClick={() => setChangesOpen(true)}
+            title="Changes since your last save (Ctrl+Shift+G)"
+          >
+            Changes
+          </button>
+        </div>
+        {/* Always there: a small bar until it's opened (Ctrl+`) */}
+        <BlockBoundary name="Terminal">
+          <TerminalDrawer key={projectFolder ?? 'none'} folder={projectFolder} />
+        </BlockBoundary>
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
             {toast.text}
@@ -1106,11 +1110,6 @@ function Canvas({
       <BlockBoundary name="AI">
         <AiDock nodes={nodes} edges={edges} />
       </BlockBoundary>
-      {changesOpen && (
-        <BlockBoundary name="Changes">
-          <ChangesPanel key={projectFolder ?? 'none'} folder={projectFolder} githubId={githubId} />
-        </BlockBoundary>
-      )}
       {claudeOpen && (
         <BlockBoundary name="Claude">
           {/* One terminal per project: each project has its own Claude */}

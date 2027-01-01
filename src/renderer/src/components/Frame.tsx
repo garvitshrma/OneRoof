@@ -188,13 +188,7 @@ export function TopBar({
         </button>
         <button
           className={`icon-btn${changesOpen ? ' is-on' : ''}`}
-          onClick={() => {
-            if (!changesOpen) {
-              setOpen(false) // one side panel at a time
-              setClaudeOpen(false)
-            }
-            setChangesOpen(!changesOpen)
-          }}
+          onClick={() => setChangesOpen(!changesOpen)}
           aria-pressed={changesOpen}
           aria-label="Changes"
           data-tip="Changes since your last save (Ctrl+Shift+G)"
@@ -204,10 +198,7 @@ export function TopBar({
         <button
           className={`icon-btn${claudeOpen ? ' is-on' : ''}`}
           onClick={() => {
-            if (!claudeOpen) {
-              setOpen(false) // one side panel at a time
-              setChangesOpen(false)
-            }
+            if (!claudeOpen) setOpen(false) // Claude and the AI chat share the right side
             setClaudeOpen(!claudeOpen)
           }}
           aria-pressed={claudeOpen}

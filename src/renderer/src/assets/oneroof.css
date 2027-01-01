@@ -3955,9 +3955,6 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 @keyframes term-in { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) { .term-drawer { animation: none; } }
 /* the side panels float over the right side: keep the drawer's buttons clear of them */
-.app:has(.claude-panel) .term-drawer { right: min(560px, calc(100vw - 120px)); }
-.app:has(.changes-panel) .term-drawer { right: min(440px, calc(100vw - 120px)); }
-.app:has(.changes-panel.is-wide) .term-drawer { right: min(820px, calc(100vw - 120px)); }
 .term-grip {
   position: absolute;
   top: -4px;
@@ -4092,3 +4089,97 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
   gap: 10px;
 }
 .term-empty p { margin: 0; }
+
+/* ─── The Claude panel sits beside the canvas (the canvas gets narrower), not over it ─── */
+.app {
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'rail top top top'
+    'rail canvas claude dock'
+    'rail status claude dock';
+}
+.app > .claude-panel {
+  grid-area: claude;
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: min(520px, 40vw);
+  min-width: 340px;
+  margin: 0 10px 10px 0;
+  border-color: var(--hair);
+  border-radius: 20px;
+  box-shadow: none;
+  animation: claude-side-in 0.16s ease-out;
+}
+@keyframes claude-side-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .app > .claude-panel { animation: none; } }
+
+/* ─── The terminal starts small: just its bar, at the bottom of the canvas ─── */
+.term-drawer.is-compact { height: 44px; min-height: 0; animation: none; cursor: default; }
+.term-drawer.is-compact .term-body,
+.term-drawer.is-compact .term-problem { display: none; }
+.term-open-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.term-open-bar:hover { background: var(--card); color: var(--ink); }
+
+/* ─── Changes: a view in the canvas's place, with a switch between the two ─── */
+.canvas-area > .changes-panel,
+.canvas-area > .changes-panel.is-wide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--term-h, 0px);
+  width: auto;
+  z-index: 4;
+  padding: 56px 18px 14px;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--panel);
+  animation: view-in 0.14s ease-out;
+}
+@keyframes view-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .canvas-area > .changes-panel { animation: none; } }
+.view-switch {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+}
+.view-switch button {
+  padding: 5px 14px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.view-switch button:hover { color: var(--ink); }
+.view-switch button.is-on { background: var(--card-hi); color: var(--ink); }
+.view-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

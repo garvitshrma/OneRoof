@@ -125,7 +125,7 @@ export default function ChangesPanel({
     if (path) void load(path)
   }
 
-  // Esc goes back to the list, or closes the panel
+  // Esc goes back to the list, or back to the canvas
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || document.querySelector('.confirm-backdrop, [role="dialog"]')) return
@@ -465,20 +465,6 @@ export default function ChangesPanel({
               strokeWidth="1.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-        <button
-          className="icon-btn"
-          aria-label="Close the Changes panel"
-          onClick={() => setChangesOpen(false)}
-        >
-          <svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true">
-            <path
-              d="M2 2l6 6m0-6-6 6"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
             />
           </svg>
         </button>

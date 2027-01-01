@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { setTerminalOpen, useTerminal } from '../stores/terminal'
+import { setTerminalOpen, toggleTerminal, useTerminal } from '../stores/terminal'
 import { TERMINAL_FONT as FONT, termTheme } from './termStyle'
 import { useTheme } from '../theme'
 
@@ -163,6 +163,7 @@ function Screen({
 }
 
 export default function TerminalDrawer({ folder }: { folder: string | null }): React.JSX.Element {
+  const expanded = useTerminal((s) => s.open)
   const height = useTerminal((s) => s.height)
   const setHeight = useTerminal((s) => s.setHeight)
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -215,15 +216,21 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
         setTabs(list)
         setActive(list.length ? list[list.length - 1].id : null)
         setLoaded(true)
-        if (!list.length) void open()
       })
       .catch(() => {})
     return () => {
       gone = true
     }
-    // a project's terminals load when the project changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder])
+
+  // Opened with no terminal yet: start one (nothing starts while the drawer is just a bar)
+  useEffect(() => {
+    if (!(expanded && loaded && folder && !tabs.length)) return
+    const t = setTimeout(() => void open(), 0)
+    return () => clearTimeout(t)
+    // only when it's opened or the terminals have loaded
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded, loaded])
 
   // Running or ended, as the shells do it
   useEffect(() => {
@@ -314,17 +321,42 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
   const name = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : null
 
   return (
-    <section className="term-drawer" aria-label="Terminal" style={{ height }}>
-      <div
-        className="term-grip"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Terminal height"
-        tabIndex={0}
-        onPointerDown={onDrag}
-        onKeyDown={onResizeKey}
-      />
+    <section
+      className={`term-drawer${expanded ? '' : ' is-compact'}`}
+      aria-label="Terminal"
+      style={expanded ? { height } : undefined}
+    >
+      {expanded && (
+        <div
+          className="term-grip"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Terminal height"
+          tabIndex={0}
+          onPointerDown={onDrag}
+          onKeyDown={onResizeKey}
+        />
+      )}
       <header className="term-head">
+        {!tabs.length && !expanded && (
+          <button className="term-open-bar" onClick={() => setTerminalOpen(true)}>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+              <path d="M4.75 6.25 7 8.25l-2.25 2M8.5 10.5h3" />
+            </svg>
+            Terminal
+          </button>
+        )}
         <div className="term-tabs" role="tablist" aria-label="Terminals">
           {tabs.map((t) => (
             <div key={t.id} className={`term-tab${t.id === shown ? ' is-on' : ''}`}>
@@ -333,7 +365,10 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
                 aria-selected={t.id === shown}
                 aria-controls={`term-${t.id}`}
                 className="term-tab-name"
-                onClick={() => setActive(t.id)}
+                onClick={() => {
+                  setActive(t.id)
+                  setTerminalOpen(true)
+                }}
                 title={t.running ? t.label : `${t.label} (ended)`}
               >
                 <span className={`term-dot${t.running ? ' is-on' : ''}`} aria-hidden="true" />
@@ -360,7 +395,10 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
           <div className="term-new" ref={menuBox}>
             <button
               className="term-new-plus"
-              onClick={() => void open()}
+              onClick={() => {
+                setTerminalOpen(true)
+                void open()
+              }}
               aria-label="New terminal"
               data-tip="New terminal"
             >
@@ -396,7 +434,14 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
             {menu && (
               <div className="term-menu" role="menu">
                 {shells.map((s) => (
-                  <button key={s.id} role="menuitem" onClick={() => void open(s.id)}>
+                  <button
+                    key={s.id}
+                    role="menuitem"
+                    onClick={() => {
+                      setTerminalOpen(true)
+                      void open(s.id)
+                    }}
+                  >
                     {s.label}
                     {s.default && <small>default</small>}
                   </button>
@@ -408,13 +453,14 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
         <span className="term-where">{name ? `in ${name}` : ''}</span>
         <button
           className="icon-btn term-close"
-          onClick={() => setTerminalOpen(false)}
-          aria-label="Hide terminal"
-          data-tip="Hide (Ctrl+`)"
+          onClick={toggleTerminal}
+          aria-label={expanded ? 'Make the terminal small' : 'Open the terminal'}
+          aria-expanded={expanded}
+          data-tip={expanded ? 'Make small (Ctrl+`)' : 'Open (Ctrl+`)'}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
             <path
-              d="M3 4.5 6 7.5 9 4.5"
+              d={expanded ? 'M3 4.5 6 7.5 9 4.5' : 'M3 7.5 6 4.5 9 7.5'}
               fill="none"
               stroke="currentColor"
               strokeWidth="1.5"
@@ -439,7 +485,7 @@ export default function TerminalDrawer({ folder }: { folder: string | null }): R
             <Screen
               key={t.id}
               tab={t}
-              active={t.id === shown}
+              active={expanded && t.id === shown}
               onReady={onReady}
               onRestart={(id) => void restart(id)}
             />
