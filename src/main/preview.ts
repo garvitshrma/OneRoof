@@ -717,15 +717,19 @@ function planAt(folder: string): Plan {
 }
 
 // ───── Shown inside the quick tab ─────
-// The page is drawn by oneroof in a locked-down view laid over the quick tab,
-// in the spot the quick tab marks for it (its rounded preview area).
+// The page is drawn by oneroof in a locked-down view laid over a window, in the
+// spot that window marks for it: the quick tab's rounded preview area, or the
+// Site view in oneroof's main window. One page at a time; it goes to whichever
+// of the two last asked for it.
 
 const runs = new Map<string, Run>()
 let current: string | null = null // the folder being previewed
-let host: BrowserWindow | null = null // the quick tab's window
+let host: BrowserWindow | null = null // the window showing the page right now
+let quickHost: BrowserWindow | null = null // the quick tab's window
 let site: WebContentsView | null = null
 let rect: { x: number; y: number; width: number; height: number } | null = null
 let shownUrl: string | null = null
+let pageUrl: string | null = null // the page showing now (the person may have clicked around)
 let opener: ((folder: string) => void) | null = null
 let zoom = 1 // below 1: a desktop-width layout, shrunk to fit the panel
 let phone = false // phone view: no scrollbars, and a fingertip instead of the arrow
@@ -776,11 +780,40 @@ const alive = (w: BrowserWindow | null): w is BrowserWindow => !!w && !w.isDestr
 
 // The quick tab registers itself, and how to bring itself up in preview mode
 export function attachPreviewHost(win: BrowserWindow, open: (folder: string) => void): void {
-  host = win
+  quickHost = win
   opener = open
-  site = null
-  shownUrl = null
   holdKeys(win.webContents) // Ctrl+Alt works with the bar focused too
+  if (!alive(host)) {
+    host = win
+    site = null
+    shownUrl = null
+  }
+}
+
+// The windows allowed to show and steer the preview: the quick tab and the main window
+function trusted(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const main = mainWindowRef()
+  return (
+    (alive(quickHost) && e.sender === quickHost.webContents) ||
+    (!!main && e.sender === main.webContents)
+  )
+}
+
+// Move the page to the window that asked for it
+function hostTo(win: BrowserWindow): void {
+  if (host === win) return
+  if (site && alive(host)) {
+    try {
+      host.contentView.removeChildView(site)
+    } catch {
+      /* it was never added */
+    }
+  }
+  host = win
+  if (site) {
+    site.setVisible(false)
+    win.contentView.addChildView(site)
+  }
 }
 
 // ───── Point and change ─────
@@ -840,7 +873,18 @@ async function makeChange(wc: Electron.WebContents, s: PointSelection): Promise<
   }
   void pageNote(wc, 'Making the change…', false)
   try {
+    const run = current ? runs.get(current) : undefined
+    const before = new Set(run?.state.errors ?? [])
     const r = await applyWithAi(s)
+    // If the change broke the file (the dev server can't read it any more), put it
+    // back at once: a broken site is worse than no change
+    const broke = await brokeTheBuild(run, before, r.files)
+    if (broke) {
+      undoLast()
+      const why = `That change broke ${broke}, so oneroof put it back. Try again, or describe it differently`
+      void pageNote(wc, `${why}.`, true)
+      return { ok: false, request: s.request, error: why }
+    }
     void pageNote(wc, `Done: ${r.summary}`, true)
     return { ok: true, request: s.request, summary: r.summary, files: r.files }
   } catch (err) {
@@ -849,6 +893,28 @@ async function makeChange(wc: Electron.WebContents, s: PointSelection): Promise<
     void pageNote(wc, `${why}. The request is copied: paste it into Claude or Cursor.`, true)
     return { ok: false, request: s.request, error: why }
   }
+}
+
+// After a change: did the dev server start reporting that a changed file can't
+// be read (a syntax error)? Watches for a few seconds; the file's name, or null.
+const PARSE_ERROR =
+  /transform failed|parse_error|syntaxerror|unterminated|unexpected token|failed to parse|expected .* but found/i
+async function brokeTheBuild(
+  run: Run | undefined,
+  before: Set<string>,
+  files: string[]
+): Promise<string | null> {
+  if (!run || !files.length) return null
+  const names = files.map((f) => f.split('/').pop()!.toLowerCase())
+  for (let waited = 0; waited < 3000; waited += 250) {
+    await new Promise((r) => setTimeout(r, 250))
+    const fresh = run.state.errors.filter((e) => !before.has(e) && PARSE_ERROR.test(e))
+    const hit = names.find((n) => fresh.some((e) => e.toLowerCase().includes(n)))
+    if (hit) return files.find((f) => f.toLowerCase().endsWith(hit)) ?? hit
+    // Some dev servers name the file on another line: any new parse error counts
+    if (fresh.length && waited >= 1500) return files[0]
+  }
+  return null
 }
 
 // Holding Ctrl+Alt (both, nothing else) starts drawing with the microphone on;
@@ -898,8 +964,11 @@ function viewState(): PreviewState | null {
 }
 
 function publish(): void {
-  if (!alive(host)) return
-  host.webContents.send('preview:state', viewState())
+  // Both windows follow the preview's state (only one shows the page)
+  const state = viewState()
+  for (const w of [quickHost, mainWindowRef()]) {
+    if (alive(w)) w.webContents.send('preview:state', state)
+  }
   place()
 }
 let publishTimer: ReturnType<typeof setTimeout> | null = null
@@ -950,6 +1019,15 @@ function ensureSite(): WebContentsView | null {
     runs.get(current ?? '')?.error(`Page: ${details.message}`)
     publishSoon()
   })
+  // Where the page is now, for the address bar in the Site view and the quick tab
+  const moved = (url: string): void => {
+    pageUrl = url
+    for (const w of [quickHost, mainWindowRef()]) {
+      if (alive(w)) w.webContents.send('preview:page', url)
+    }
+  }
+  wc.on('did-navigate', (_e, url) => moved(url))
+  wc.on('did-navigate-in-page', (_e, url, isMain) => isMain && moved(url))
   wc.on('did-finish-load', () => {
     wc.setZoomFactor(zoom)
     phoneCss = null // a new page: the old style went with the old one
@@ -984,11 +1062,13 @@ function place(): void {
 }
 
 // Before the quick tab hides: take the page away first, so it never flashes
+// (only when the page is in the quick tab; the main window's Site view keeps it)
 export function hidePreviewView(): void {
-  site?.setVisible(false)
+  if (host === quickHost) site?.setVisible(false)
 }
 
-export async function openPreview(folder: string): Promise<PreviewState> {
+// quiet: the main window's Site view asked, so the quick tab doesn't pop up
+export async function openPreview(folder: string, quiet = false): Promise<PreviewState> {
   const dir = resolve(folder)
   if (!isPickedFolder(dir)) throw new Error('oneroof can only preview a project folder you picked')
   if (current && current !== dir) {
@@ -1001,7 +1081,14 @@ export async function openPreview(folder: string): Promise<PreviewState> {
     run = new Run(dir)
     runs.set(dir, run)
   }
-  opener?.(dir)
+  if (!quiet) {
+    // Someone working in oneroof's main window sees the site there (its Site
+    // view); otherwise the quick tab opens with it
+    const main = mainWindowRef()
+    if (main && main.isVisible() && !main.isMinimized() && main.isFocused()) {
+      main.webContents.send('preview:show-here', { folder: dir })
+    } else opener?.(dir)
+  }
   if (!['running', 'starting', 'installing', 'installing-node'].includes(run.state.status)) {
     void run.start()
   }
@@ -1152,15 +1239,62 @@ async function fixPreview(run: Run, value: unknown): Promise<{ ok: boolean; mess
 
 export function registerPreviewIpc(): void {
   ipcMain.handle('preview:fix', (e, value: unknown) => {
-    if (!alive(host) || e.sender !== host.webContents) return { ok: false, message: 'Not allowed' }
+    if (!trusted(e)) return { ok: false, message: 'Not allowed' }
     const run = current ? runs.get(current) : undefined
     return run ? fixPreview(run, value) : { ok: false, message: 'No preview is open.' }
   })
-  ipcMain.handle('preview:open', (_e, folder: unknown) => openPreview(String(folder)))
+  ipcMain.handle('preview:open', (e, folder: unknown) =>
+    openPreview(String(folder), e.sender === mainWindowRef()?.webContents)
+  )
   ipcMain.handle('preview:get', () => viewState())
+  ipcMain.handle('preview:page', () => pageUrl)
+  // A picture of the page, shown in its place while something covers it (a
+  // panel, a menu or a hover label can't be drawn over the page itself)
+  ipcMain.handle('preview:snapshot', async (e) => {
+    const wc = site?.webContents
+    if (!trusted(e) || !wc || wc.isDestroyed() || !site?.getVisible()) return null
+    try {
+      const img = await wc.capturePage()
+      return img.isEmpty() ? null : `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}`
+    } catch {
+      return null
+    }
+  })
+  // The address bar: a page of the project (a path like /about, or its full
+  // address). Anywhere else on the web opens in the normal browser.
+  ipcMain.handle('preview:go', (e, text: unknown) => {
+    if (!trusted(e)) return { ok: false, message: 'Not allowed' }
+    const base = viewState()?.url
+    const wc = site?.webContents
+    const typed = String(text ?? '').trim()
+    if (!base || !wc || wc.isDestroyed()) return { ok: false, message: 'Start the site first' }
+    if (!typed) return { ok: false, message: 'Type a page, like /about' }
+    let target: URL
+    try {
+      target = /^https?:\/\//i.test(typed)
+        ? new URL(typed)
+        : /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(typed)
+          ? new URL(`http://${typed}`)
+          : new URL(typed.startsWith('/') ? typed : `/${typed}`, base)
+    } catch {
+      return { ok: false, message: "That isn't an address" }
+    }
+    if (target.origin === new URL(base).origin) {
+      void wc.loadURL(target.href).catch(() => {})
+      return { ok: true, url: target.href }
+    }
+    if (LOCAL_ADDRESS.test(target.href))
+      return { ok: false, message: 'That is another server on your computer, not this project' }
+    void shell.openExternal(target.href)
+    return { ok: true, url: target.href, external: true }
+  })
   // Where the quick tab wants the page (null: not now)
   ipcMain.on('preview:rect', (e, r: unknown) => {
-    if (!alive(host) || e.sender !== host.webContents) return
+    if (!trusted(e)) return
+    const from = BrowserWindow.fromWebContents(e.sender)
+    // A window that isn't showing the page can only ask for it, not take it away
+    if (!r && from !== host) return
+    if (r && from) hostTo(from)
     const ok =
       r &&
       typeof r === 'object' &&
@@ -1179,19 +1313,19 @@ export function registerPreviewIpc(): void {
   })
   // Desktop view in a small panel: lay the page out wide, then shrink it
   ipcMain.on('preview:zoom', (e, f: unknown) => {
-    if (!alive(host) || e.sender !== host.webContents || typeof f !== 'number') return
+    if (!trusted(e) || typeof f !== 'number') return
     zoom = Math.max(0.25, Math.min(1, f))
     site?.webContents.setZoomFactor(zoom)
   })
   ipcMain.on('preview:phone', (e, on: unknown) => {
-    if (!alive(host) || e.sender !== host.webContents) return
+    if (!trusted(e)) return
     if (phone === (on === true)) return
     phone = on === true
     void applyPhoneStyle()
   })
   // Point and change: draw on the preview, say what should change
   ipcMain.handle('preview:point', async (e) => {
-    if (!alive(host) || e.sender !== host.webContents) return null
+    if (!trusted(e)) return null
     const wc = site?.webContents
     if (!wc || !viewState()?.url) throw new Error('Start the preview first')
     wc.focus()
@@ -1201,7 +1335,7 @@ export function registerPreviewIpc(): void {
 
   // The same while holding Ctrl+Alt: the bar records what's said, the page draws
   ipcMain.handle('preview:hold-audio', async (e, audio: unknown, mime: unknown) => {
-    if (!alive(host) || e.sender !== host.webContents) return
+    if (!trusted(e)) return
     const wc = site?.webContents
     if (!wc) return
     const bytes = audio instanceof Uint8Array ? audio : null
@@ -1228,7 +1362,7 @@ export function registerPreviewIpc(): void {
     }
   })
   ipcMain.handle('preview:point-undo', (e) => {
-    if (!alive(host) || e.sender !== host.webContents) return []
+    if (!trusted(e)) return []
     // The dev server notices the restored files and refreshes the page itself,
     // like it does for the change. A forced reload on top raced it (white page).
     return undoLast()
@@ -1242,12 +1376,12 @@ export function registerPreviewIpc(): void {
     return getPointWith()
   })
   ipcMain.on('preview:point-cancel', (e) => {
-    if (!alive(host) || e.sender !== host.webContents) return
+    if (!trusted(e)) return
     void cancelPoint()
   })
 
   ipcMain.on('preview:action', (e, a: { type?: unknown }) => {
-    if (!alive(host) || e.sender !== host.webContents) return
+    if (!trusted(e)) return
     const run = current ? runs.get(current) : undefined
     switch (a?.type) {
       case 'reload':

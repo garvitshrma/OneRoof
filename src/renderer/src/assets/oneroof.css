@@ -4183,3 +4183,122 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 .view-switch button:hover { color: var(--ink); }
 .view-switch button.is-on { background: var(--card-hi); color: var(--ink); }
 .view-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ─── Site: the project's live website, in the canvas's place (the default view) ─── */
+.site-view {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--term-h, 0px);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 54px 14px 12px;
+  background: var(--panel);
+  animation: view-in 0.14s ease-out;
+}
+@media (prefers-reduced-motion: reduce) { .site-view { animation: none; } }
+.site-bar { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.site-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.site-status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-faint); flex: none; }
+.site-status.is-running i { background: var(--ok); }
+.site-status.is-error i { background: var(--error); }
+.site-status.is-starting i, .site-status.is-installing i, .site-status.is-installing-node i { background: var(--blue); }
+.site-gap { flex: 1; }
+.site-status { flex: 1; max-width: 560px; }
+.site-address {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+.site-address:hover { border-color: var(--hair-strong); }
+.site-address:focus { border-color: var(--blue); }
+.site-point.is-on { color: var(--blue-hi); background: color-mix(in srgb, var(--blue) 18%, transparent); }
+.site-with.is-claude { color: #d97757; }
+.site-undo {
+  padding: 5px 11px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.site-sep { width: 1px; height: 18px; background: var(--hair-strong); margin: 0 4px; }
+.site-bar [data-tip] { position: relative; }
+.site-bar [data-tip]:hover::after { top: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
+.site-doctor-strip { flex: none; }
+.site-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  border: 1px solid var(--hair);
+  background: var(--well);
+  overflow: auto;
+}
+.site-area.is-live { background: transparent; border-color: transparent; }
+.site-body { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 48px 20px; }
+.site-body .qpv-card { max-width: 520px; width: 100%; }
+.site-problem { color: var(--error); font-size: 13px; }
+.site-empty {
+  margin: auto;
+  max-width: 380px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-soft);
+}
+.site-empty h2 { margin: 0; color: var(--ink); font-size: 18px; }
+.site-empty p { margin: 0 0 6px; font-size: 14px; }
+
+/* ─── A block's settings, folded away once it's set up ─── */
+.fold { display: flex; flex-direction: column; gap: 8px; }
+.fold-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.fold-toggle:hover { color: var(--ink); }
+.fold-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.fold-body { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; border-top: 1px solid var(--hair); }
+.repo-link small { margin-left: 8px; color: var(--ink-faint); font-weight: 600; font-size: 11px; }
+/* the picture that stands in for the page while something covers it */
+.site-shot { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 14px; object-fit: fill; pointer-events: none; }
+.site-shot.is-phone { left: 50%; width: min(390px, 100%); transform: translateX(-50%); }
+
+/* the Site / Canvas / Changes switch: three equal buttons */
+.view-switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.view-switch button { min-width: 84px; text-align: center; }

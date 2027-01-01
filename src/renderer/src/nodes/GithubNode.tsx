@@ -12,6 +12,7 @@ import { RepoIcon } from './icons'
 import * as cmd from '../commands'
 import { setRun, useRun } from '../stores/runs'
 import { recall, remember } from '../stores/remember'
+import Fold from './Fold'
 
 type GithubNodeData = {
   repoName?: string
@@ -149,6 +150,44 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
   const visibility = data.visibility ?? 'private'
 
+  // The repo's details: filled in the first time, then folded under Settings
+  const repoFields = (
+    <>
+      <label className="field">
+        <span className="field-label">Repo name</span>
+        <input
+          className="nodrag"
+          placeholder="my-app"
+          value={data.repoName ?? ''}
+          onChange={(e) => updateNodeData(id, { repoName: e.target.value })}
+        />
+      </label>
+      <label className="field">
+        <span className="field-label">Description (optional)</span>
+        <input
+          className="nodrag"
+          placeholder="What does it do?"
+          value={data.description ?? ''}
+          onChange={(e) => updateNodeData(id, { description: e.target.value })}
+        />
+      </label>
+
+      <div className="segmented nodrag" role="radiogroup" aria-label="Visibility">
+        {(['private', 'public'] as const).map((option) => (
+          <button
+            key={option}
+            role="radio"
+            aria-checked={visibility === option}
+            className={visibility === option ? 'is-active' : ''}
+            onClick={() => updateNodeData(id, { visibility: option })}
+          >
+            {option === 'private' ? 'Private' : 'Public'}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+
   return (
     <div className="node node--github">
       <Handle type="target" position={Position.Left} />
@@ -195,82 +234,14 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
 
         {auth.status === 'signed-in' && (
           <>
-            <label className="field">
-              <span className="field-label">Repo name</span>
-              <input
-                className="nodrag"
-                placeholder="my-app"
-                value={data.repoName ?? ''}
-                onChange={(e) => updateNodeData(id, { repoName: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">Description (optional)</span>
-              <input
-                className="nodrag"
-                placeholder="What does it do?"
-                value={data.description ?? ''}
-                onChange={(e) => updateNodeData(id, { description: e.target.value })}
-              />
-            </label>
-
-            <div className="segmented nodrag" role="radiogroup" aria-label="Visibility">
-              {(['private', 'public'] as const).map((option) => (
-                <button
-                  key={option}
-                  role="radio"
-                  aria-checked={visibility === option}
-                  className={visibility === option ? 'is-active' : ''}
-                  onClick={() => updateNodeData(id, { visibility: option })}
-                >
-                  {option === 'private' ? 'Private' : 'Public'}
-                </button>
-              ))}
-            </div>
+            {/* First time: the repo's details. After that they're folded under Settings */}
+            {!data.repoUrl && repoFields}
 
             {data.repoUrl && (
               <a className="repo-link" href={data.repoUrl} target="_blank" rel="noreferrer">
                 {data.repoFullName}
+                <small>{visibility === 'private' ? 'Private' : 'Public'}</small>
               </a>
-            )}
-
-            {data.repoUrl && push?.status !== 'running' && !missing && (
-              <label className="field">
-                <span className="field-label commit-label">
-                  Commit message
-                  <button
-                    type="button"
-                    className="nodrag btn-link commit-write"
-                    disabled={writing === 'busy'}
-                    onClick={() => void suggestNote()}
-                    title="oneroof looks at what changed and writes a note you can edit"
-                  >
-                    {writing === 'busy' ? 'Writing…' : '✨ Write it for me'}
-                  </button>
-                </span>
-                <textarea
-                  className="nodrag commit-input"
-                  rows={2}
-                  placeholder="What changed? Leave it empty and oneroof writes one"
-                  value={data.commitMessage ?? ''}
-                  maxLength={500}
-                  onChange={(e) =>
-                    updateNodeData(id, {
-                      commitMessage: e.target.value,
-                      // Edited is still co-written; cleared and retyped is the person's own
-                      ...(e.target.value.trim() ? {} : { noteByOneroof: false })
-                    })
-                  }
-                  onKeyDown={(e) => {
-                    // Ctrl+Enter pushes, like committing in an editor
-                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault()
-                      pushCode()
-                    }
-                  }}
-                />
-                {writing && writing !== 'busy' && <span className="hint">{writing}</span>}
-              </label>
             )}
 
             {push?.status === 'running' ? (
@@ -290,9 +261,56 @@ export default function GithubNode({ id, data }: NodeProps<GithubNodeType>): Rea
               <div className="message message--error">{push.message}</div>
             )}
 
-            <button className="nodrag btn-link" onClick={signOut}>
-              Sign out
-            </button>
+            {data.repoUrl ? (
+              <Fold id={id}>
+                {repoFields}
+                {push?.status !== 'running' && !missing && (
+                  <label className="field">
+                    <span className="field-label commit-label">
+                      Commit message
+                      <button
+                        type="button"
+                        className="nodrag btn-link commit-write"
+                        disabled={writing === 'busy'}
+                        onClick={() => void suggestNote()}
+                        title="oneroof looks at what changed and writes a note you can edit"
+                      >
+                        {writing === 'busy' ? 'Writing…' : '✨ Write it for me'}
+                      </button>
+                    </span>
+                    <textarea
+                      className="nodrag commit-input"
+                      rows={2}
+                      placeholder="What changed? Leave it empty and oneroof writes one"
+                      value={data.commitMessage ?? ''}
+                      maxLength={500}
+                      onChange={(e) =>
+                        updateNodeData(id, {
+                          commitMessage: e.target.value,
+                          // Edited is still co-written; cleared and retyped is the person's own
+                          ...(e.target.value.trim() ? {} : { noteByOneroof: false })
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        // Ctrl+Enter pushes, like committing in an editor
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                          e.preventDefault()
+                          pushCode()
+                        }
+                      }}
+                    />
+                    {writing && writing !== 'busy' && <span className="hint">{writing}</span>}
+                  </label>
+                )}
+                <button className="nodrag btn-link" onClick={signOut}>
+                  Sign out
+                </button>
+              </Fold>
+            ) : (
+              <button className="nodrag btn-link" onClick={signOut}>
+                Sign out
+              </button>
+            )}
           </>
         )}
       </div>

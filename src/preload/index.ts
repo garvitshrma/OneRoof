@@ -185,6 +185,21 @@ const api = {
       ipcRenderer.send('preview:rect', r),
     setZoom: (factor: number) => ipcRenderer.send('preview:zoom', factor),
     setPhone: (on: boolean) => ipcRenderer.send('preview:phone', on),
+    // The address bar: where the page is, and going to another page of the project
+    page: () => ipcRenderer.invoke('preview:page'),
+    snapshot: () => ipcRenderer.invoke('preview:snapshot'),
+    // Something asked to show a project's site while the main window is in use
+    onShowHere: (callback: () => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('preview:show-here', listener)
+      return () => ipcRenderer.removeListener('preview:show-here', listener)
+    },
+    go: (text: string) => ipcRenderer.invoke('preview:go', text),
+    onPage: (callback: (url: string) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, url: string): void => callback(url)
+      ipcRenderer.on('preview:page', listener)
+      return () => ipcRenderer.removeListener('preview:page', listener)
+    },
     onState: (callback: (state: unknown) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, state: unknown): void => callback(state)
       ipcRenderer.on('preview:state', listener)

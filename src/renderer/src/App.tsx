@@ -27,6 +27,8 @@ import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import ClaudePanel from './components/ClaudePanel'
 import TerminalDrawer from './components/TerminalDrawer'
+import SiteView from './components/SiteView'
+import { setMainView, useView } from './stores/view'
 import { toggleTerminal, useTerminal } from './stores/terminal'
 import ChangesPanel from './components/ChangesPanel'
 import { setChangesOpen, useChanges } from './stores/changes'
@@ -742,10 +744,11 @@ function Canvas({
           const folder = (nodes.find((n) => n.id === a.codeId)?.data as { folderPath?: string })
             ?.folderPath
           return folder
-            ? () =>
-                void window.oneroof.preview
-                  .open(folder)
-                  .catch((err) => say(cmd.cleanError(err), true))
+            ? () => {
+                // The project's site shows in the Site view, right here
+                setChangesOpen(false)
+                setMainView('site')
+              }
             : undefined
         })()
       }
@@ -764,7 +767,7 @@ function Canvas({
         focusable: false
       }
     })
-  }, [nodes, edges, busyProject, putProject, say])
+  }, [nodes, edges, busyProject, putProject])
   // The quick tab shows the same projects. Publish them whenever they change,
   // and run its requests through the same checklist.
   const areasRef = useRef(areaNodes)
@@ -895,11 +898,27 @@ function Canvas({
     )?.folderPath ?? null
   // The Changes panel compares this project's folder with its last save, and saves through its GitHub block
   const changesOpen = useChanges((s) => s.open)
+  // The middle shows the live site by default; the canvas and Changes are a click away
+  const mainView = useView((s) => s.view)
+  const showing: 'site' | 'canvas' | 'changes' = changesOpen
+    ? 'changes'
+    : mainView === 'site' && projectFolder
+      ? 'site'
+      : 'canvas'
   // The terminal drawer sits under the canvas, in this project's folder: hidden until opened
   const terminalOpen = useTerminal((s) => s.open)
   const terminalHeight = useTerminal((s) => s.height)
   const terminalBar = useTerminal((s) => s.bar)
   const githubId = nodes.find((n) => n.type === 'github')?.id ?? null
+  // A preview asked for while oneroof is in use (by Claude, say) shows in the Site view
+  useEffect(
+    () =>
+      window.oneroof.preview.onShowHere(() => {
+        setChangesOpen(false)
+        setMainView('site')
+      }),
+    []
+  )
   // Point and change can hand a request to Claude: show the panel
   useEffect(
     () =>
@@ -1081,24 +1100,40 @@ function Canvas({
             />
           </BlockBoundary>
         )}
+        {showing === 'site' && (
+          <BlockBoundary name="Site">
+            <SiteView
+              key={projectFolder ?? 'none'}
+              folder={projectFolder}
+              onCanvas={() => setMainView('canvas')}
+            />
+          </BlockBoundary>
+        )}
         <div className="view-switch" role="tablist" aria-label="View">
-          <button
-            role="tab"
-            aria-selected={!changesOpen}
-            className={!changesOpen ? 'is-on' : ''}
-            onClick={() => setChangesOpen(false)}
-          >
-            Canvas
-          </button>
-          <button
-            role="tab"
-            aria-selected={changesOpen}
-            className={changesOpen ? 'is-on' : ''}
-            onClick={() => setChangesOpen(true)}
-            title="Changes since your last save (Ctrl+Shift+G)"
-          >
-            Changes
-          </button>
+          {(
+            [
+              ['site', 'Site', 'Your live site: change it by drawing on it'],
+              ['canvas', 'Canvas', 'How your project is connected'],
+              ['changes', 'Changes', 'Changes since your last save (Ctrl+Shift+G)']
+            ] as const
+          ).map(([id, label, tip]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={showing === id}
+              className={showing === id ? 'is-on' : ''}
+              title={tip}
+              onClick={() => {
+                if (id === 'changes') setChangesOpen(true)
+                else {
+                  setChangesOpen(false)
+                  setMainView(id)
+                }
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
         {/* Hidden until it's opened (Ctrl+`), unless Settings keeps its small bar showing */}
         {(terminalOpen || terminalBar) && (

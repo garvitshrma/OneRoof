@@ -437,6 +437,13 @@ declare global {
         setRect: (r: { x: number; y: number; width: number; height: number } | null) => void
         setZoom: (factor: number) => void
         setPhone: (on: boolean) => void
+        page: () => Promise<string | null>
+        snapshot: () => Promise<string | null>
+        onShowHere: (callback: () => void) => () => void
+        go: (
+          text: string
+        ) => Promise<{ ok: boolean; message?: string; url?: string; external?: boolean }>
+        onPage: (callback: (url: string) => void) => () => void
         onState: (callback: (state: PreviewView | null) => void) => () => void
       }
       mcp: {

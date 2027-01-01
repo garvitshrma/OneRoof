@@ -9,6 +9,7 @@ import {
   type NodeProps
 } from '@xyflow/react'
 import { DeployIcon } from './icons'
+import Fold from './Fold'
 import DeployDoctor from './DeployDoctor'
 import * as cmd from '../commands'
 import { setRun, useNote, useRun, useRuns } from '../stores/runs'
@@ -197,6 +198,78 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
           ? 'Add a project name'
           : null
 
+  // Set up once (put online): the block shows how it's doing and its button,
+  // and the rest is folded under Settings
+  const set = !!data.projectId
+  const backendOk =
+    !!backend?.url &&
+    data.wiredUrl === backend.url &&
+    (data.wiredChoice ?? data.wiredMode) === (data.backendChoice ?? 'auto')
+  const projectField = (
+    <label className="field">
+      <span className="field-label">Project name</span>
+      <input
+        className="nodrag"
+        placeholder="my-app"
+        value={data.projectName ?? ''}
+        onChange={(e) => updateNodeData(id, { projectName: e.target.value })}
+      />
+    </label>
+  )
+  const backendWire = backend ? (
+    <div className="backend-wire">
+      <div className="field-label">
+        Backend{backend.serviceName ? `: ${backend.serviceName}` : ''}
+      </div>
+      {!backend.url ? (
+        <p className="hint hint--todo">Set up the Render backend first</p>
+      ) : (
+        <>
+          <div
+            className="segmented segmented--small nodrag"
+            role="radiogroup"
+            aria-label="How to connect"
+          >
+            {CHOICES.map((c) => (
+              <button
+                key={c.id}
+                role="radio"
+                aria-checked={(data.backendChoice ?? 'auto') === c.id}
+                className={(data.backendChoice ?? 'auto') === c.id ? 'is-active' : ''}
+                onClick={() => updateNodeData(id, { backendChoice: c.id })}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            {(data.backendChoice ?? 'auto') === 'env'
+              ? 'Sets an API URL variable (like VITE_API_URL) and redeploys. For sites with a build step.'
+              : (data.backendChoice ?? 'auto') === 'proxy'
+                ? 'Forwards /api/* on your site to the backend. Works for any site, no CORS needed.'
+                : 'Picks an env var for Vite, Next and similar, or the /api proxy for plain sites.'}
+          </p>
+          {data.wiredUrl === backend.url &&
+          (data.wiredChoice ?? data.wiredMode) === (data.backendChoice ?? 'auto') ? (
+            <div className="status status--ok">
+              Connected
+              {data.wiredMode === 'env' ? ` via ${data.wiredKey}` : ' via /api proxy'}
+            </div>
+          ) : (
+            run?.status !== 'running' && (
+              <button
+                className="nodrag btn btn--secondary"
+                onClick={() => cmd.run('vercel.connectBackend', { blockId: id }).catch(() => {})}
+              >
+                Connect backend
+              </button>
+            )
+          )}
+        </>
+      )}
+    </div>
+  ) : null
+
   return (
     <div className="node node--vercel">
       <Handle type="target" position={Position.Left} />
@@ -240,15 +313,7 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
 
         {auth.status === 'signed-in' && (
           <>
-            <label className="field">
-              <span className="field-label">Project name</span>
-              <input
-                className="nodrag"
-                placeholder="my-app"
-                value={data.projectName ?? ''}
-                onChange={(e) => updateNodeData(id, { projectName: e.target.value })}
-              />
-            </label>
+            {!set && projectField}
 
             {data.url && (
               <a className="repo-link live-url" href={data.url} target="_blank" rel="noreferrer">
@@ -290,60 +355,13 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               <p className="hint">Put it online once, then oneroof keeps an eye on it.</p>
             )}
 
-            {backend && (
-              <div className="backend-wire">
-                <div className="field-label">
-                  Backend{backend.serviceName ? `: ${backend.serviceName}` : ''}
-                </div>
-                {!backend.url ? (
-                  <p className="hint hint--todo">Set up the Render backend first</p>
-                ) : (
-                  <>
-                    <div
-                      className="segmented segmented--small nodrag"
-                      role="radiogroup"
-                      aria-label="How to connect"
-                    >
-                      {CHOICES.map((c) => (
-                        <button
-                          key={c.id}
-                          role="radio"
-                          aria-checked={(data.backendChoice ?? 'auto') === c.id}
-                          className={(data.backendChoice ?? 'auto') === c.id ? 'is-active' : ''}
-                          onClick={() => updateNodeData(id, { backendChoice: c.id })}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="hint">
-                      {(data.backendChoice ?? 'auto') === 'env'
-                        ? 'Sets an API URL variable (like VITE_API_URL) and redeploys. For sites with a build step.'
-                        : (data.backendChoice ?? 'auto') === 'proxy'
-                          ? 'Forwards /api/* on your site to the backend. Works for any site, no CORS needed.'
-                          : 'Picks an env var for Vite, Next and similar, or the /api proxy for plain sites.'}
-                    </p>
-                    {data.wiredUrl === backend.url &&
-                    (data.wiredChoice ?? data.wiredMode) === (data.backendChoice ?? 'auto') ? (
-                      <div className="status status--ok">
-                        Connected
-                        {data.wiredMode === 'env' ? ` via ${data.wiredKey}` : ' via /api proxy'}
-                      </div>
-                    ) : (
-                      run?.status !== 'running' && (
-                        <button
-                          className="nodrag btn btn--secondary"
-                          onClick={() =>
-                            cmd.run('vercel.connectBackend', { blockId: id }).catch(() => {})
-                          }
-                        >
-                          Connect backend
-                        </button>
-                      )
-                    )}
-                  </>
-                )}
+            {set && backendOk ? (
+              <div className="status status--ok">
+                Backend connected
+                {data.wiredMode === 'env' ? ` via ${data.wiredKey}` : ' via /api proxy'}
               </div>
+            ) : (
+              backendWire
             )}
 
             {run?.status === 'running' ? (
@@ -383,9 +401,19 @@ export default function VercelNode({ id, data }: NodeProps<VercelNodeType>): Rea
               />
             )}
 
-            <button className="nodrag btn-link" onClick={signOut}>
-              Sign out
-            </button>
+            {set ? (
+              <Fold id={id}>
+                {projectField}
+                {backendOk && backendWire}
+                <button className="nodrag btn-link" onClick={signOut}>
+                  Sign out
+                </button>
+              </Fold>
+            ) : (
+              <button className="nodrag btn-link" onClick={signOut}>
+                Sign out
+              </button>
+            )}
           </>
         )}
       </div>

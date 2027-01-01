@@ -286,8 +286,35 @@ function balance(text: string): string {
   return [count('{') - count('}'), count('(') - count(')'), count('[') - count(']')].join(',')
 }
 
+// Quotes left open in a line of code, like  lastName: 'Sharma',Sharma',
+// (text in HTML or JSX can have apostrophes, so only lines that look like code count)
+const CODE_LINE = /^\s*([\w$.]+\s*[:=]|(const|let|var|import|export|return)\b|[\w$.]+\(|['"`])/
+function openQuotes(text: string): number {
+  let open = 0
+  for (const line of text.split('\n')) {
+    if (!CODE_LINE.test(line)) continue
+    let inside: string | null = null
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]
+      if (c === '\\') {
+        i++ // an escaped character
+      } else if (inside) {
+        if (c === inside) inside = null
+      } else if (c === "'" || c === '"' || c === '`') {
+        inside = c
+      } else if (c === '/' && line[i + 1] === '/') {
+        break // a comment: the rest of the line doesn't count
+      }
+    }
+    // A template string (`) may go on over lines; ' and " may not
+    if (inside && inside !== '`') open++
+  }
+  return open
+}
+
 export function looksBroken(find: string, replace: string): boolean {
   if (balance(find) !== balance(replace)) return true
+  if (openQuotes(replace) > openQuotes(find)) return true
   if (PLACEHOLDER.test(replace) && !PLACEHOLDER.test(find)) return true
   return false
 }

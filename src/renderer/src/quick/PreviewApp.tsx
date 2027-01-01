@@ -399,7 +399,7 @@ type Diagnosis = NonNullable<
 >
 
 // The preview doctor: what went wrong in plain words, and a Fix button
-function Doctor({
+export function Doctor({
   d,
   onRetry,
   compact = false
@@ -480,7 +480,7 @@ const BACKEND_LABEL: Record<Backend['status'], string> = {
 }
 
 // The backend's status, one line under the bar
-function BackendLine({
+export function BackendLine({
   b,
   onInstallPython
 }: {
