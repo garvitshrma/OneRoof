@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { setThemeChoice, themeChoice, type ThemeChoice } from '../../theme'
 import { confirmDialog } from '../confirm'
+import { useTerminal } from '../../stores/terminal'
 
 // Turn a key press into an Electron shortcut, like "CommandOrControl+Shift+K"
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -171,6 +172,32 @@ export function CountMeRow(): React.JSX.Element {
         aria-checked={on}
         aria-label="Count me as a oneroof user"
         onClick={() => window.oneroof.app.setCountMe(!on).then(setOn)}
+      >
+        <i />
+      </button>
+    </div>
+  )
+}
+
+// The terminal: hidden until opened (Ctrl+` or the rail), or its small bar always showing
+export function TerminalBarRow(): React.JSX.Element {
+  const on = useTerminal((s) => s.bar)
+  const setBar = useTerminal((s) => s.setBar)
+  return (
+    <div className="settings-row">
+      <div>
+        <strong>Show the terminal bar</strong>
+        <span>
+          Keep a small terminal bar under the canvas. Off, the terminal stays out of sight until you
+          open it with Ctrl+` or the terminal button on the left.
+        </span>
+      </div>
+      <button
+        className={`switch${on ? ' is-on' : ''}`}
+        role="switch"
+        aria-checked={on}
+        aria-label="Show the terminal bar"
+        onClick={() => setBar(!on)}
       >
         <i />
       </button>

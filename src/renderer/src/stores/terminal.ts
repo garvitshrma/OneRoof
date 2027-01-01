@@ -5,8 +5,10 @@ import { create } from 'zustand'
 type TerminalUi = {
   open: boolean
   height: number
+  bar: boolean // keep the small bar showing while it's closed (Settings)
   setOpen: (open: boolean) => void
   setHeight: (height: number) => void
+  setBar: (bar: boolean) => void
 }
 
 const SAVED = 'oneroof.terminal-h'
@@ -19,9 +21,27 @@ const saved = (): number => {
   }
 }
 
+const BAR = 'oneroof.terminal-bar'
+const savedBar = (): boolean => {
+  try {
+    return localStorage.getItem(BAR) === '1'
+  } catch {
+    return false
+  }
+}
+
 export const useTerminal = create<TerminalUi>((set) => ({
   open: false,
   height: saved(),
+  bar: savedBar(),
+  setBar: (bar) => {
+    try {
+      localStorage.setItem(BAR, bar ? '1' : '0')
+    } catch {
+      // storage unavailable: back to hidden next time, that's fine
+    }
+    set({ bar })
+  },
   setOpen: (open) => set({ open }),
   setHeight: (height) => {
     try {

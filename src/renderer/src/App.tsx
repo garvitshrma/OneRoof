@@ -895,9 +895,10 @@ function Canvas({
     )?.folderPath ?? null
   // The Changes panel compares this project's folder with its last save, and saves through its GitHub block
   const changesOpen = useChanges((s) => s.open)
-  // The terminal drawer sits under the canvas, in this project's folder: small until opened
+  // The terminal drawer sits under the canvas, in this project's folder: hidden until opened
   const terminalOpen = useTerminal((s) => s.open)
   const terminalHeight = useTerminal((s) => s.height)
+  const terminalBar = useTerminal((s) => s.bar)
   const githubId = nodes.find((n) => n.type === 'github')?.id ?? null
   // Point and change can hand a request to Claude: show the panel
   useEffect(
@@ -1004,7 +1005,11 @@ function Canvas({
 
       <main
         className="canvas-area has-terminal"
-        style={{ '--term-h': terminalOpen ? `${terminalHeight}px` : '44px' } as React.CSSProperties}
+        style={
+          {
+            '--term-h': terminalOpen ? `${terminalHeight}px` : terminalBar ? '44px' : '0px'
+          } as React.CSSProperties
+        }
       >
         <ReactFlow
           nodes={shownNodes}
@@ -1095,10 +1100,12 @@ function Canvas({
             Changes
           </button>
         </div>
-        {/* Always there: a small bar until it's opened (Ctrl+`) */}
-        <BlockBoundary name="Terminal">
-          <TerminalDrawer key={projectFolder ?? 'none'} folder={projectFolder} />
-        </BlockBoundary>
+        {/* Hidden until it's opened (Ctrl+`), unless Settings keeps its small bar showing */}
+        {(terminalOpen || terminalBar) && (
+          <BlockBoundary name="Terminal">
+            <TerminalDrawer key={projectFolder ?? 'none'} folder={projectFolder} />
+          </BlockBoundary>
+        )}
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
             {toast.text}
