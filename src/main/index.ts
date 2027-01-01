@@ -17,9 +17,11 @@ import { registerMcpIpc, setupMcp } from './mcp'
 import { registerResetIpc, runPendingReset } from './reset'
 import { registerPreviewIpc } from './preview'
 import { registerUpdaterIpc, setupUpdater } from './updater'
+import { setupHello } from './hello'
 import { registerFeedbackIpc } from './feedback'
 import { registerDoctorIpc } from './deploy-doctor'
 import { registerClaudePanelIpc } from './claude-panel'
+import { registerTerminalIpc } from './terminal'
 import { registerChangesIpc } from './changes'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 // The oneroof logo for the window and taskbar (on every system, not just Linux)
@@ -196,8 +198,10 @@ app.whenReady().then(() => {
   registerFeedbackIpc()
   registerDoctorIpc()
   registerClaudePanelIpc()
+  registerTerminalIpc()
   registerChangesIpc()
   setupUpdater()
+  setupHello()
 
   // The window's own colours (title bar buttons, background) follow the theme
   ipcMain.on('app:theme', (e, theme: unknown) => {

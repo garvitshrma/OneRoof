@@ -14,7 +14,7 @@ import { AiSettings, type AiSettingsData } from '../AiDock'
 import AccountsSection from './AccountsSection'
 import AiEditorsSettings from './AiEditorsSettings'
 import { openFeedback } from '../../stores/feedback'
-import { CreditRow, FreshStartRow, QuickSettings, ThemeRow, UpdatesRow } from './rows'
+import { CountMeRow, CreditRow, FreshStartRow, QuickSettings, ThemeRow, UpdatesRow } from './rows'
 
 // Settings: a window over the app, sections on the left, their rows on the right.
 // Open it from the gear in the rail, or with Ctrl+, (like most apps).
@@ -74,10 +74,12 @@ const GROUPS: Section[][] = [
       id: 'general',
       title: 'General',
       Icon: SlidersIcon,
-      keywords: 'quick tab shortcut keyboard hover pill sound blub quit close exit tray',
+      keywords:
+        'quick tab shortcut keyboard hover pill sound blub quit close exit tray count usage privacy anonymous',
       body: () => (
         <>
           <QuickSettings />
+          <CountMeRow />
           <QuitRow />
         </>
       )

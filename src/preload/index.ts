@@ -52,6 +52,26 @@ const api = {
       ipcRenderer.invoke('wiring:set-vercel-env', projectId, key, backendUrl)
   },
   // oneroof's own updates (see src/main/updater.ts)
+  // The terminal: the person's own shell, in their project folder (several per project)
+  terminal: {
+    shells: () => ipcRenderer.invoke('terminal:shells'),
+    list: (folder: string) => ipcRenderer.invoke('terminal:list', folder),
+    open: (folder: string, shell: string | undefined, cols: number, rows: number) =>
+      ipcRenderer.invoke('terminal:open', folder, shell, cols, rows),
+    restart: (id: string, cols: number, rows: number) =>
+      ipcRenderer.invoke('terminal:restart', id, cols, rows),
+    close: (id: string) => ipcRenderer.invoke('terminal:close', id),
+    buffer: (id: string) => ipcRenderer.invoke('terminal:buffer', id),
+    write: (id: string, data: string) => ipcRenderer.send('terminal:write', id, data),
+    resize: (id: string, cols: number, rows: number) =>
+      ipcRenderer.send('terminal:resize', id, cols, rows),
+    on: (event: 'data' | 'exit' | 'closed', callback: (payload: unknown) => void): (() => void) => {
+      const channel = `terminal:${event}`
+      const listener = (_e: Electron.IpcRendererEvent, payload: unknown): void => callback(payload)
+      ipcRenderer.on(channel, listener)
+      return () => ipcRenderer.removeListener(channel, listener)
+    }
+  },
   // The Claude panel: the person's own Claude Code, running in their project
   claude: {
     // Every call names the project: each project has its own Claude
@@ -118,6 +138,9 @@ const api = {
   },
   app: {
     setTheme: (theme: 'dark' | 'light') => ipcRenderer.send('app:theme', theme),
+    // The daily anonymous count of people using oneroof (Settings → General)
+    getCountMe: (): Promise<boolean> => ipcRenderer.invoke('hello:get'),
+    setCountMe: (on: boolean): Promise<boolean> => ipcRenderer.invoke('hello:set', on),
     feedback: () => ipcRenderer.send('app:feedback'),
     sendFeedback: (req: {
       kind: 'problem' | 'idea' | 'love' | 'other'

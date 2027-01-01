@@ -7,6 +7,7 @@ import type { ProjectsApi } from '../App'
 import { useRuns } from '../stores/runs'
 import { setClaudeOpen, useClaude } from '../stores/claude'
 import { setChangesOpen, useChanges } from '../stores/changes'
+import { toggleTerminal, useTerminal } from '../stores/terminal'
 import {
   ActivityIcon,
   CanvasIcon,
@@ -18,6 +19,7 @@ import {
   RedoIcon,
   ChatIcon,
   TemplatesIcon,
+  TerminalIcon,
   UndoIcon
 } from './shellIcons'
 
@@ -41,6 +43,7 @@ export function Rail({
   active: PanelId | null
   onPick: (id: PanelId | null) => void
 }): React.JSX.Element {
+  const terminalOpen = useTerminal((s) => s.open)
   const item = ({ id, label, Icon }: (typeof TOP)[number]): React.JSX.Element => (
     <button
       key={label}
@@ -60,6 +63,16 @@ export function Rail({
       </div>
       {TOP.map(item)}
       <div className="rail-spacer" />
+      {/* Down here, next to where the terminal opens */}
+      <button
+        className={`rail-btn${terminalOpen ? ' is-active' : ''}`}
+        onClick={toggleTerminal}
+        aria-label="Terminal"
+        aria-pressed={terminalOpen}
+        data-tip="Terminal (Ctrl+`)"
+      >
+        <TerminalIcon />
+      </button>
       {BOTTOM.map(item)}
     </nav>
   )

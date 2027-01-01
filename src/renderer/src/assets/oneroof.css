@@ -3436,6 +3436,20 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
   font-weight: 700;
   font-display: block;
 }
+/* JetBrains Mono (OFL, see fonts/LICENSE-jetbrains-mono.txt): the terminal drawer's font,
+   clear and even, built for reading commands and output */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-display: block;
+}
 .claude-panel {
   position: fixed;
   top: 58px;
@@ -3921,3 +3935,160 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 .claude-chip { padding: 3px 9px; border-radius: 999px; background: var(--well); color: var(--ink-soft); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .claude-chip small { font-size: 11px; font-weight: 600; color: var(--ink-faint); }
 .claude-chip.is-high { color: #f2c46b; background: color-mix(in srgb, #f2c46b 12%, transparent); }
+
+/* ─── The terminal drawer: under the canvas, inside its rounded panel ─── */
+.canvas-area.has-terminal .react-flow { height: calc(100% - var(--term-h)) !important; }
+.canvas-area.has-terminal .toast { bottom: calc(var(--term-h) + 18px); }
+.term-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  background: var(--panel);
+  border-top: 1px solid var(--hair-strong);
+  animation: term-in 0.16s ease-out;
+}
+@keyframes term-in { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .term-drawer { animation: none; } }
+/* the side panels float over the right side: keep the drawer's buttons clear of them */
+.app:has(.claude-panel) .term-drawer { right: min(560px, calc(100vw - 120px)); }
+.app:has(.changes-panel) .term-drawer { right: min(440px, calc(100vw - 120px)); }
+.app:has(.changes-panel.is-wide) .term-drawer { right: min(820px, calc(100vw - 120px)); }
+.term-grip {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 2;
+}
+.term-grip:hover, .term-grip:focus-visible { background: color-mix(in srgb, var(--blue) 35%, transparent); outline: none; }
+.term-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 0 10px;
+  min-height: 38px;
+}
+.term-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.term-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  color: var(--ink-soft);
+}
+.term-tab:hover { background: var(--card); }
+.term-tab.is-on { background: var(--card); border-color: var(--hair-strong); color: var(--ink); }
+.term-tab-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 4px 5px 10px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.term-tab-x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+.term-tab-x:hover { background: var(--card-hi); color: var(--ink); }
+.term-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-faint); flex: none; }
+.term-dot.is-on { background: var(--ok); }
+.term-new { position: relative; display: flex; align-items: center; flex: none; margin-left: 2px; }
+.term-new-plus, .term-new-pick {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border: none;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.term-new-plus { width: 26px; border-radius: 8px 0 0 8px; }
+.term-new-pick { width: 18px; border-radius: 0 8px 8px 0; }
+.term-new-plus:only-child { border-radius: 8px; }
+.term-new-plus:hover, .term-new-pick:hover { background: var(--card); color: var(--ink); }
+.term-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 190px;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--hair-strong);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+}
+.term-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.term-menu button:hover, .term-menu button:focus-visible { background: var(--card-hi); outline: none; }
+.term-menu small { color: var(--ink-faint); font-size: 11px; }
+.term-where { margin-left: auto; font-size: 12px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.term-close { flex: none; }
+/* hover labels in the drawer go above the buttons, not over them */
+.term-head [data-tip] { position: relative; }
+.term-head [data-tip]:hover::after { top: auto; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
+.term-head .term-close[data-tip]:hover::after { left: auto; right: 0; transform: none; }
+.term-problem { margin: 6px 12px 0; font-size: 12.5px; color: var(--error); }
+.term-body { position: relative; flex: 1; min-height: 0; margin: 6px 8px 8px; }
+.term-screen {
+  position: absolute;
+  inset: 0;
+  padding: 8px 4px 4px 10px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.term-screen[hidden] { display: none; }
+.term-screen-inner { width: 100%; height: 100%; }
+.term-screen .xterm, .term-screen .xterm-viewport { background: transparent !important; }
+.term-screen .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--hair-strong) transparent; }
+.term-screen .xterm { font-feature-settings: 'liga' 0; }
+.term-empty {
+  margin: 0;
+  padding: 16px 14px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.term-empty p { margin: 0; }

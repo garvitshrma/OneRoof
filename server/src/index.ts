@@ -3,6 +3,7 @@
 //
 //   POST /v1/pass          { githubToken }  -> { pass, expiresAt }
 //   POST /v1/commit-note   { summary }      -> { note }   (header: Authorization: Bearer <pass>)
+//   POST /v1/hello         { install, version } -> { ok }  (the daily count of people using oneroof)
 //
 // Rules it keeps:
 // - A GitHub token passes through once, to check who the person is. It is never stored.
@@ -291,6 +292,25 @@ async function runModel(env: Env, summary: string): Promise<{ note: string } | {
   return { empty: lastEmpty }
 }
 
+// The daily count: one row per computer per day. `install` is a random number
+// oneroof made on that computer; nothing else about the person is kept, and
+// the request's address isn't read or stored.
+async function handleHello(req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { install?: unknown; version?: unknown } | null
+  const install = typeof body?.install === 'string' ? body.install.toLowerCase() : ''
+  const version = typeof body?.version === 'string' ? body.version : ''
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(install) || !/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version))
+    return fail(400, 'bad-request', 'Not a oneroof hello')
+  const day = new Date().toISOString().slice(0, 10)
+  await env.DB.prepare(
+    'INSERT INTO hellos (day, install, version) VALUES (?, ?, ?) ON CONFLICT(day, install) DO UPDATE SET version = excluded.version'
+  )
+    .bind(day, install, version)
+    .run()
+  await env.DB.prepare('INSERT OR IGNORE INTO installs (install, first_day) VALUES (?, ?)').bind(install, day).run()
+  return json({ ok: true })
+}
+
 async function handleNote(req: Request, env: Env): Promise<Response> {
   const pass = await readPass(env, req.headers.get('Authorization'))
   if (!pass) return fail(401, 'pass-invalid', 'Sign in again to get free notes')
@@ -500,6 +520,7 @@ export default {
     try {
       if (url.pathname === '/v1/pass') return await handlePass(req, env)
       if (url.pathname === '/v1/commit-note') return await handleNote(req, env)
+      if (url.pathname === '/v1/hello') return await handleHello(req, env)
       if (url.pathname.startsWith('/v1/vercel/')) {
         const pass = await readPass(env, req.headers.get('Authorization'))
         if (!pass) return fail(401, 'pass-invalid', 'Sign in again')

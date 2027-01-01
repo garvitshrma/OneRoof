@@ -20,3 +20,18 @@ CREATE TABLE IF NOT EXISTS vercel_installs (
   installation_id TEXT NOT NULL,
   team_id TEXT
 );
+
+-- How many people use oneroof: one row per computer per day. `install` is a
+-- random number made by oneroof on that computer; nothing else is kept.
+CREATE TABLE IF NOT EXISTS hellos (
+  day TEXT NOT NULL,      -- 2026-12-31 (UTC)
+  install TEXT NOT NULL,
+  version TEXT NOT NULL,  -- 1.4.1
+  PRIMARY KEY (day, install)
+);
+
+-- The first day each computer said hello (new people per day)
+CREATE TABLE IF NOT EXISTS installs (
+  install TEXT PRIMARY KEY,
+  first_day TEXT NOT NULL
+);

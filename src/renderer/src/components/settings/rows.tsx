@@ -147,6 +147,37 @@ export function UpdatesRow(): React.JSX.Element {
 }
 
 // oneroof as co-author on commits whose note it wrote
+// The daily anonymous count (src/main/hello.ts)
+export function CountMeRow(): React.JSX.Element {
+  const [on, setOn] = useState(true)
+  useEffect(() => {
+    window.oneroof.app
+      .getCountMe()
+      .then(setOn)
+      .catch(() => {})
+  }, [])
+  return (
+    <div className="settings-row">
+      <div>
+        <strong>Count me as a oneroof user</strong>
+        <span>
+          Once a day, oneroof sends a random number made on this computer and its version number, so
+          we know how many people use it. Nothing about you, your accounts or your projects.
+        </span>
+      </div>
+      <button
+        className={`switch${on ? ' is-on' : ''}`}
+        role="switch"
+        aria-checked={on}
+        aria-label="Count me as a oneroof user"
+        onClick={() => window.oneroof.app.setCountMe(!on).then(setOn)}
+      >
+        <i />
+      </button>
+    </div>
+  )
+}
+
 export function CreditRow(): React.JSX.Element {
   const [on, setOn] = useState(true)
   useEffect(() => {

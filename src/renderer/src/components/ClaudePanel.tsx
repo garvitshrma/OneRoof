@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css'
 import { setClaudeOpen } from '../stores/claude'
 import { confirmDialog } from './confirm'
 import { useTheme } from '../theme'
+import { FONT, termTheme } from './termStyle'
 
 // The Claude panel: the person's own Claude Code, in their project folder,
 // drawn inside oneroof's colours. oneroof adds the frame (header, status,
@@ -248,39 +249,6 @@ function ClaudeMeta({ folder, running }: { folder: string; running: boolean }): 
       )}
     </div>
   )
-}
-
-const FONT = "'Recursive Mono Casual', 'Cascadia Mono', Consolas, monospace"
-
-const css = (name: string): string =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-
-// Terminal colours from oneroof's own theme, so it doesn't look like a separate program
-function termTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
-  const light = document.documentElement.dataset.theme === 'light'
-  return {
-    background: css('--well') || (light ? '#ffffff' : '#111113'),
-    foreground: css('--ink') || (light ? '#1d1d22' : '#ececee'),
-    cursor: css('--blue') || '#8fb4ff',
-    cursorAccent: css('--well') || '#111113',
-    selectionBackground: light ? 'rgba(80,120,220,0.25)' : 'rgba(143,180,255,0.28)',
-    black: light ? '#1d1d22' : '#2a2a2f',
-    brightBlack: css('--ink-faint') || '#6b6b72',
-    white: light ? '#6b6b72' : '#d9d9de',
-    brightWhite: light ? '#1d1d22' : '#ffffff',
-    blue: css('--blue') || '#8fb4ff',
-    brightBlue: css('--blue-hi') || '#b9d0ff',
-    green: css('--ok') || '#5fd38d',
-    brightGreen: '#8be3ad',
-    red: css('--error') || '#ff8a80',
-    brightRed: '#ffb3ab',
-    yellow: light ? '#b07d00' : '#f2c46b',
-    brightYellow: light ? '#8a6200' : '#ffd98f',
-    magenta: light ? '#7a5cff' : '#b4a6ff',
-    brightMagenta: '#d0c6ff',
-    cyan: light ? '#1f8fb5' : '#8fd1f5',
-    brightCyan: '#bfe6fa'
-  }
 }
 
 export default function ClaudePanel({ folder }: { folder: string | null }): React.JSX.Element {

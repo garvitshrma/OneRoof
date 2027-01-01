@@ -197,6 +197,16 @@ export const ClaudeIcon = ({ size = 16 }: P): React.JSX.Element => (
   </svg>
 )
 
+// The terminal: a window with a prompt
+export const TerminalIcon = ({ size = 16 }: P): React.JSX.Element =>
+  svg(
+    size,
+    <>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+      <path d="M4.75 6.25 7 8.25l-2.25 2M8.5 10.5h3" />
+    </>
+  )
+
 // The Changes panel: a page with a plus and a minus
 export const ChangesIcon = ({ size = 16 }: P): React.JSX.Element =>
   svg(

@@ -27,6 +27,8 @@ import { BlockBoundary } from './components/BlockBoundary'
 import { withBoundary } from './components/withBoundary'
 import AiDock from './components/AiDock'
 import ClaudePanel from './components/ClaudePanel'
+import TerminalDrawer from './components/TerminalDrawer'
+import { toggleTerminal, useTerminal } from './stores/terminal'
 import ChangesPanel from './components/ChangesPanel'
 import { setChangesOpen, useChanges } from './stores/changes'
 import { setClaudeOpen, useClaude } from './stores/claude'
@@ -910,6 +912,9 @@ function Canvas({
     )?.folderPath ?? null
   // The Changes panel compares this project's folder with its last save, and saves through its GitHub block
   const changesOpen = useChanges((s) => s.open)
+  // The terminal drawer sits under the canvas, in this project's folder
+  const terminalOpen = useTerminal((s) => s.open)
+  const terminalHeight = useTerminal((s) => s.height)
   const githubId = nodes.find((n) => n.type === 'github')?.id ?? null
   // Point and change can hand a request to Claude: show the panel
   useEffect(
@@ -934,6 +939,11 @@ function Canvas({
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'q') {
         e.preventDefault()
         window.oneroof.quick.quit()
+      }
+      // Ctrl+` shows and hides the terminal, like VS Code
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'Backquote') {
+        e.preventDefault()
+        toggleTerminal()
       }
       // Ctrl+Shift+G shows the changes, like VS Code's source control
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
@@ -1015,7 +1025,10 @@ function Canvas({
         projects={projects}
       />
 
-      <main className="canvas-area">
+      <main
+        className={`canvas-area${terminalOpen ? ' has-terminal' : ''}`}
+        style={{ '--term-h': `${terminalHeight}px` } as React.CSSProperties}
+      >
         <ReactFlow
           nodes={shownNodes}
           edges={shownEdges}
@@ -1077,6 +1090,11 @@ function Canvas({
             onProgress={onProgress}
           />
         </BlockBoundary>
+        {terminalOpen && (
+          <BlockBoundary name="Terminal">
+            <TerminalDrawer key={projectFolder ?? 'none'} folder={projectFolder} />
+          </BlockBoundary>
+        )}
         {toast && (
           <div className={`toast${toast.error ? ' toast--error' : ''}`} role="status">
             {toast.text}

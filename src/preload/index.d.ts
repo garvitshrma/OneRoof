@@ -11,6 +11,15 @@ type DeployDiagnosis = {
   details: string
 }
 
+// A terminal tab (src/main/terminal.ts)
+type TerminalTab = {
+  id: string
+  shell: string
+  label: string
+  running: boolean
+  exitCode: number | null
+}
+
 type ClaudePanelStatus = {
   found: boolean
   where?: string
@@ -282,7 +291,9 @@ declare global {
     electron: ElectronAPI
     oneroof: {
       accounts: {
-        onChanged: (callback: (service: 'github' | 'vercel' | 'render' | 'claude') => void) => () => void
+        onChanged: (
+          callback: (service: 'github' | 'vercel' | 'render' | 'claude') => void
+        ) => () => void
       }
       changes: {
         list: (folder: string) => Promise<{ noGit: boolean; files: ChangedFile[] }>
@@ -332,6 +343,23 @@ declare global {
         scan: (folderPath: string) => Promise<ProjectScan>
         findExisting: (repoFullName: string) => Promise<ExistingOnline>
       }
+      terminal: {
+        shells: () => Promise<Array<{ id: string; label: string; default: boolean }>>
+        list: (folder: string) => Promise<TerminalTab[]>
+        open: (
+          folder: string,
+          shell: string | undefined,
+          cols: number,
+          rows: number
+        ) => Promise<TerminalTab>
+        restart: (id: string, cols: number, rows: number) => Promise<TerminalTab | null>
+        close: (id: string) => Promise<void>
+        buffer: (id: string) => Promise<string>
+        write: (id: string, data: string) => void
+        resize: (id: string, cols: number, rows: number) => void
+        // data: { id, data }; exit: { id, code }; closed: { id }
+        on: (event: 'data' | 'exit' | 'closed', callback: (payload: unknown) => void) => () => void
+      }
       claude: {
         status: (folder?: string) => Promise<ClaudePanelStatus>
         buffer: (folder: string) => Promise<string>
@@ -365,6 +393,8 @@ declare global {
         onState: (callback: (state: UpdateInfo) => void) => () => void
       }
       app: {
+        getCountMe: () => Promise<boolean>
+        setCountMe: (on: boolean) => Promise<boolean>
         feedback: () => void
         sendFeedback: (req: {
           kind: 'problem' | 'idea' | 'love' | 'other'
