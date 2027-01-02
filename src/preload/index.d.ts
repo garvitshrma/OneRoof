@@ -375,6 +375,7 @@ declare global {
         prompt: (folder: string, text: string) => Promise<void>
         install: () => Promise<{ ok: boolean; error?: string }>
         installPage: () => Promise<void>
+        saveImage: (bytes: Uint8Array, ext: string) => Promise<string>
         account: () => Promise<ClaudeAccount>
         usage: (folder: string) => Promise<ClaudeUsage | null>
         signIn: () => Promise<ClaudeAccount>
@@ -438,7 +439,7 @@ declare global {
         setZoom: (factor: number) => void
         setPhone: (on: boolean) => void
         page: () => Promise<string | null>
-        snapshot: () => Promise<string | null>
+        inApp: (webContentsId: number | null) => void
         onShowHere: (callback: () => void) => () => void
         go: (
           text: string

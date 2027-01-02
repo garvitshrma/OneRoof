@@ -15,7 +15,7 @@ import { registerScanIpc } from './scan'
 import { openQuickPanel, registerQuickIpc, setupQuick, showMainWindow } from './quick'
 import { registerMcpIpc, setupMcp } from './mcp'
 import { registerResetIpc, runPendingReset } from './reset'
-import { registerPreviewIpc } from './preview'
+import { registerPreviewIpc, guardWebviews } from './preview'
 import { registerUpdaterIpc, setupUpdater } from './updater'
 import { setupHello } from './hello'
 import { registerFeedbackIpc } from './feedback'
@@ -46,9 +46,11 @@ function createWindow(): BrowserWindow {
     ...(process.platform !== 'darwin' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      webviewTag: true // the Site view shows the project's page in one (locked down in guardWebviews)
     }
   })
+  guardWebviews(mainWindow)
 
   // First run: the main window, for setup. After that oneroof starts quietly,
   // as the pill at the top of the screen with the quick tab open, and the main

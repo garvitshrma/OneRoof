@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { announceAccounts, cachedAccount } from './accounts'
 import { spawn } from 'child_process'
 import { createHash } from 'crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join, relative, resolve, sep } from 'path'
 import * as pty from 'node-pty'
 import { findClaude } from './claude-code'
@@ -273,6 +273,9 @@ function spawnClaude(
     EYES.join(','),
     '--settings',
     statusFiles(dir).settings,
+    // Pictures pasted into the panel are saved here; Claude may read them without asking
+    '--add-dir',
+    imagesDir(),
     '--append-system-prompt-file',
     files.note,
     ...(prompt ? [prompt] : [])
@@ -559,6 +562,34 @@ function installClaude(): Promise<{ ok: boolean; error?: string }> {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
+// ───── Pictures pasted or dropped into the panel ─────
+// Saved as files in oneroof's own folder; their path goes into Claude's message,
+// and Claude reads the picture from there. Kept for a week.
+const imagesDir = (): string => {
+  const dir = join(app.getPath('userData'), 'claude-images')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+const IMAGE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp']
+function saveImage(bytes: unknown, ext: unknown): string {
+  const kind = String(ext ?? '').toLowerCase()
+  if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('That picture is empty')
+  if (bytes.length > 20 * 1024 * 1024) throw new Error('That picture is too big (20 MB at most)')
+  if (!IMAGE_TYPES.includes(kind)) throw new Error('Only pictures can be pasted here')
+  const dir = imagesDir()
+  const week = Date.now() - 7 * 24 * 3600 * 1000
+  for (const name of readdirSync(dir)) {
+    try {
+      if (statSync(join(dir, name)).mtimeMs < week) unlinkSync(join(dir, name))
+    } catch {
+      /* in use or gone */
+    }
+  }
+  const file = join(dir, `picture-${Date.now()}.${kind === 'jpeg' ? 'jpg' : kind}`)
+  writeFileSync(file, bytes)
+  return file
+}
+
 export function registerClaudePanelIpc(): void {
   ipcMain.handle('claude:status', (_e, folder: unknown) => panelStatus(str(folder) || undefined))
   ipcMain.handle('claude:account', () => cachedAccount('claude', claudeAccount, 30_000))
@@ -611,6 +642,7 @@ export function registerClaudePanelIpc(): void {
   ipcMain.handle('claude:prompt', (_e, folder: unknown, text: unknown) => {
     if (typeof text === 'string' && text.trim()) writePrompt(str(folder), text.slice(0, 4000))
   })
+  ipcMain.handle('claude:save-image', (_e, bytes: unknown, ext: unknown) => saveImage(bytes, ext))
   ipcMain.handle('claude:install', () => installClaude())
   ipcMain.handle('claude:install-page', () =>
     shell.openExternal('https://docs.claude.com/en/docs/claude-code/setup')

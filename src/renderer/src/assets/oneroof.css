@@ -4302,3 +4302,8 @@ html[data-theme='light'] .fb-card { box-shadow: 0 24px 60px rgba(20, 20, 40, 0.1
 /* the Site / Canvas / Changes switch: three equal buttons */
 .view-switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .view-switch button { min-width: 84px; text-align: center; }
+/* the page itself, part of the layout: oneroof's panels, menus and labels go over it */
+.site-area.is-live { overflow: hidden; background: #fff; border-color: var(--hair); }
+.site-page { position: absolute; inset: 0; width: 100%; height: 100%; display: flex; border: 0; }
+.site-page.is-phone { left: 50%; width: min(390px, 100%); transform: translateX(-50%); }
+.site-area.is-live.is-phone { background: var(--well); }

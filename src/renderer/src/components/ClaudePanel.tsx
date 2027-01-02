@@ -251,6 +251,25 @@ function ClaudeMeta({ folder, running }: { folder: string; running: boolean }): 
   )
 }
 
+// A picture in a paste or a drop (a screenshot, a copied image, an image file)
+const pictureIn = (items: DataTransferItemList | null | undefined): File | null => {
+  for (const item of Array.from(items ?? [])) {
+    if (item.kind === 'file' && /^image\/(png|jpe?g|gif|webp)$/.test(item.type))
+      return item.getAsFile()
+  }
+  return null
+}
+// Saved for Claude to read; its path, in quotes (Windows folder names have spaces)
+async function savePicture(file: File): Promise<string> {
+  const ext = file.type.split('/')[1] ?? 'png'
+  const path = await window.oneroof.claude.saveImage(new Uint8Array(await file.arrayBuffer()), ext)
+  return `"${path}" `
+}
+const cleanError = (err: unknown): string =>
+  err instanceof Error
+    ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    : 'That picture could not be added'
+
 export default function ClaudePanel({ folder }: { folder: string | null }): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
@@ -308,6 +327,18 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
       if (mod && e.key.toLowerCase() === 'v') return false // the browser's paste event handles it
       return true
     })
+    // A pasted picture (a screenshot, say): saved, and its path typed in for Claude
+    const onPaste = (e: ClipboardEvent): void => {
+      const file = pictureIn(e.clipboardData?.items)
+      if (!file || !folder) return
+      e.preventDefault()
+      e.stopPropagation()
+      savePicture(file)
+        .then((p) => t.paste(p))
+        .catch((err) => setProblem(cleanError(err)))
+    }
+    const hostEl = host.current
+    hostEl.addEventListener('paste', onPaste, true)
     const typed = t.onData((d) => {
       lastKey.current = Date.now()
       if (folder) window.oneroof.claude.write(folder, d)
@@ -361,6 +392,7 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
     refresh()
     return () => {
       ro.disconnect()
+      hostEl.removeEventListener('paste', onPaste, true)
       typed.dispose()
       offData()
       offExit()
@@ -433,7 +465,27 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
             : 'Ready'
 
   return (
-    <aside className="claude-panel" aria-label="Claude">
+    <aside
+      className="claude-panel"
+      aria-label="Claude"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.items).some((i) => i.type.startsWith('image/'))) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+        }
+      }}
+      onDrop={(e) => {
+        const file = pictureIn(e.dataTransfer.items)
+        if (!file) return
+        e.preventDefault()
+        savePicture(file)
+          .then((p) => {
+            setDraft((d) => (d && !d.endsWith(' ') ? `${d} ${p}` : `${d}${p}`))
+            box.current?.focus()
+          })
+          .catch((err) => setProblem(cleanError(err)))
+      }}
+    >
       <header className="claude-head">
         <div className="claude-title">
           <span className={`claude-dot${working ? ' is-busy' : status?.running ? ' is-on' : ''}`} />
@@ -569,7 +621,15 @@ export default function ClaudePanel({ folder }: { folder: string | null }): Reac
             ref={box}
             rows={1}
             value={draft}
-            placeholder="Tell Claude what to change…"
+            placeholder="Tell Claude what to change… (paste or drop a picture too)"
+            onPaste={(e) => {
+              const file = pictureIn(e.clipboardData.items)
+              if (!file) return
+              e.preventDefault()
+              savePicture(file)
+                .then((p) => setDraft((d) => (d && !d.endsWith(' ') ? `${d} ${p}` : `${d}${p}`)))
+                .catch((err) => setProblem(cleanError(err)))
+            }}
             onChange={(e) => {
               setDraft(e.target.value)
               const el = e.target

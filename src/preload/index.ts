@@ -85,6 +85,9 @@ const api = {
       ipcRenderer.send('claude:resize', folder, cols, rows),
     prompt: (folder: string, text: string) => ipcRenderer.invoke('claude:prompt', folder, text),
     install: () => ipcRenderer.invoke('claude:install'),
+    // A pasted or dropped picture, saved for Claude to read; gives back its path
+    saveImage: (bytes: Uint8Array, ext: string) =>
+      ipcRenderer.invoke('claude:save-image', bytes, ext),
     installPage: () => ipcRenderer.invoke('claude:install-page'),
     // The person's Claude account, read from Claude Code itself (claude auth status)
     account: () => ipcRenderer.invoke('claude:account'),
@@ -187,7 +190,8 @@ const api = {
     setPhone: (on: boolean) => ipcRenderer.send('preview:phone', on),
     // The address bar: where the page is, and going to another page of the project
     page: () => ipcRenderer.invoke('preview:page'),
-    snapshot: () => ipcRenderer.invoke('preview:snapshot'),
+    // The Site view's <webview> (its page is the one in use while it shows; null when it goes)
+    inApp: (webContentsId: number | null) => ipcRenderer.send('preview:in-app', webContentsId),
     // Something asked to show a project's site while the main window is in use
     onShowHere: (callback: () => void) => {
       const listener = (): void => callback()

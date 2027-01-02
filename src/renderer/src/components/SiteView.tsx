@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BackendLine, Doctor } from '../quick/PreviewApp'
 import { ClaudeIcon, RoofMark } from './shellIcons'
 
@@ -23,11 +23,7 @@ const LABEL: Record<string, string> = {
 
 // Desktop layout: the page is laid out at a common laptop width, shrunk when the area is narrower
 const DESKTOP_WIDTH = 1366
-const PHONE_WIDTH = 390
-
-// The page is a native view drawn over the window, so anything that opens on
-// top of the Site view (a dialog, a menu, a side panel) needs it out of the way
-const COVERS = '[role="dialog"], .confirm-backdrop, .side-panel, .add-menu, .setup-backdrop'
+// Phone layout: the page at a phone's width, in the middle (see .site-page.is-phone)
 
 const sameFolder = (a: string | null | undefined, b: string | null): boolean => {
   if (!a || !b) return false
@@ -62,7 +58,6 @@ export default function SiteView({
 }): React.JSX.Element {
   const [s, setS] = useState<State | null>(null)
   const [desktop, setDesktop] = useState(true)
-  const [covered, setCovered] = useState(() => !!document.querySelector(COVERS))
   const [showLog, setShowLog] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -114,104 +109,55 @@ export default function SiteView({
     return off
   }, [folder])
 
-  // Something opened on top: a panel, a menu or a dialog
-  useEffect(() => {
-    const check = (): void => setCovered(!!document.querySelector(COVERS))
-    const mo = new MutationObserver(check)
-    mo.observe(document.body, { childList: true, subtree: true })
-    return () => mo.disconnect()
-  }, [])
-
-  // A hover label that would land on the page (the rail's, the bars' around it)
-  const [tipOver, setTipOver] = useState(false)
-  useEffect(() => {
-    let off: ReturnType<typeof setTimeout> | null = null
-    const over = (e: MouseEvent): void => {
-      const el = (e.target as HTMLElement | null)?.closest?.('[data-tip]')
-      const box = area.current?.getBoundingClientRect()
-      let hit = false
-      if (el && box) {
-        const r = el.getBoundingClientRect()
-        // where its label can reach: to the right, above or below the button
-        hit =
-          r.left - 160 < box.right &&
-          r.right + 280 > box.left &&
-          r.top - 44 < box.bottom &&
-          r.bottom + 44 > box.top
-      }
-      if (off) clearTimeout(off)
-      if (hit) setTipOver(true)
-      else off = setTimeout(() => setTipOver(false), 120) // moving between buttons keeps it
-    }
-    document.addEventListener('mouseover', over)
-    return () => {
-      document.removeEventListener('mouseover', over)
-      if (off) clearTimeout(off)
-    }
-  }, [])
-
   const mine = sameFolder(s?.folder, folder)
   const live = mine && s?.status === 'running' && !!s.url
 
-  // While something covers it, a picture of the page stands in for it, so the
-  // site doesn't vanish (nothing can be drawn over the live page itself)
-  const [shot, setShot] = useState<string | null>(null)
-  const [frozen, setFrozen] = useState(false)
-  const cover = covered || tipOver
+  // The page itself: a <webview> in the layout, so anything oneroof opens
+  // (panels, menus, hover labels) goes over it like over the rest of the app.
+  // oneroof is told which one it is, so point and change and the bar work on it.
+  const view = useRef<Electron.WebviewTag | null>(null)
+  const [src, setSrc] = useState<string | null>(null)
+  const url = live ? s!.url! : null
+  // A new address for the site (it started, or restarted on another port): load it
   useEffect(() => {
-    let gone = false
-    if (cover && live) {
-      void window.oneroof.preview
-        .snapshot()
-        .catch(() => null)
-        .then((url) => {
-          if (gone) return
-          if (url) setShot(url)
-          setFrozen(true)
-        })
-    } else {
-      const t = setTimeout(() => !gone && setFrozen(false), 0)
-      return () => {
-        gone = true
-        clearTimeout(t)
+    if (!url) return
+    const t = setTimeout(() => setSrc(url), 0)
+    return () => clearTimeout(t)
+  }, [url])
+  useEffect(() => {
+    const el = view.current
+    if (!el || !src) return
+    // Desktop: laid out at laptop width, shrunk when the area is narrower
+    const fit = (): void => {
+      try {
+        const w = el.getBoundingClientRect().width
+        el.setZoomFactor(desktop ? Math.max(0.25, Math.min(1, w / DESKTOP_WIDTH)) : 1)
+      } catch {
+        /* not ready yet */
       }
     }
-    return () => {
-      gone = true
-    }
-  }, [cover, live])
-
-  // Tell oneroof where the page goes (and take it back from the quick tab when
-  // this window is used again)
-  useLayoutEffect(() => {
-    const el = area.current
-    if (!el || !live || frozen) {
-      window.oneroof.preview.setRect(null)
-      return
-    }
-    const send = (): void => {
-      const r = el.getBoundingClientRect()
-      if (r.width < 40 || r.height < 40) return
-      const width = desktop ? r.width : Math.min(PHONE_WIDTH, r.width)
-      const left = desktop ? r.left : r.left + (r.width - width) / 2
-      window.oneroof.preview.setZoom(desktop ? Math.min(1, r.width / DESKTOP_WIDTH) : 1)
+    const ready = (): void => {
+      window.oneroof.preview.inApp(el.getWebContentsId())
       window.oneroof.preview.setPhone(!desktop)
-      window.oneroof.preview.setRect({ x: left, y: r.top, width, height: r.height })
+      fit()
     }
-    send()
-    const ro = new ResizeObserver(send)
+    el.addEventListener('dom-ready', ready)
+    el.addEventListener('did-finish-load', fit)
+    const ro = new ResizeObserver(fit)
     ro.observe(el)
-    window.addEventListener('resize', send)
-    window.addEventListener('focus', send)
-    return () => {
-      ro.disconnect()
-      window.removeEventListener('resize', send)
-      window.removeEventListener('focus', send)
+    try {
+      if (el.getWebContentsId()) ready() // already loaded (the layout changed)
+    } catch {
+      /* not attached yet: dom-ready comes */
     }
-  }, [live, desktop, frozen])
-
-  // Leaving the Site view: take the page away (the project keeps running)
-  useEffect(() => () => window.oneroof.preview.setRect(null), [])
+    return () => {
+      el.removeEventListener('dom-ready', ready)
+      el.removeEventListener('did-finish-load', fit)
+      ro.disconnect()
+    }
+  }, [src, desktop])
+  // Leaving the Site view: the quick tab's page is the one in use again
+  useEffect(() => () => window.oneroof.preview.inApp(null), [])
 
   const act = (type: string): void => window.oneroof.preview.action({ type })
 
@@ -479,12 +425,13 @@ export default function SiteView({
       )}
 
       <div className={`site-area${live ? ' is-live' : ''}${desktop ? '' : ' is-phone'}`} ref={area}>
-        {live && frozen && shot && (
-          <img
-            className={`site-shot${desktop ? '' : ' is-phone'}`}
-            src={shot}
-            alt=""
-            draggable={false}
+        {live && src && (
+          <webview
+            ref={view as React.Ref<HTMLElement>}
+            className={`site-page${desktop ? '' : ' is-phone'}`}
+            src={src}
+            // eslint-disable-next-line react/no-unknown-property -- a <webview> attribute (its storage)
+            partition="preview"
           />
         )}
         {!live && (

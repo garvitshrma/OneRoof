@@ -8,7 +8,7 @@ import {
 } from './point'
 import { transcribe } from './ai'
 import { applyWithAi, canUndo, undoLast } from './point-edit'
-import { app, BrowserWindow, ipcMain, shell, WebContentsView } from 'electron'
+import { app, BrowserWindow, ipcMain, shell, webContents, WebContentsView } from 'electron'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { createReadStream, existsSync, readFileSync, statSync, watch, type FSWatcher } from 'fs'
 import { createServer, get as httpGet, type Server, type ServerResponse } from 'http'
@@ -730,6 +730,22 @@ let site: WebContentsView | null = null
 let rect: { x: number; y: number; width: number; height: number } | null = null
 let shownUrl: string | null = null
 let pageUrl: string | null = null // the page showing now (the person may have clicked around)
+// The main window's Site view draws the page itself, in a <webview> that is part
+// of its layout (so panels, menus and hover labels go over it as usual). While
+// it's showing, it's the page everything works on; otherwise the quick tab's.
+let inApp: Electron.WebContents | null = null
+let inAppOn = false
+const wired = new WeakSet<Electron.WebContents>()
+function pageWc(): Electron.WebContents | null {
+  if (inAppOn && inApp && !inApp.isDestroyed()) return inApp
+  const wc = site?.webContents
+  return wc && !wc.isDestroyed() ? wc : null
+}
+// Where point and change results go: the window whose page is in use
+function pageHost(): BrowserWindow | null {
+  if (inAppOn && inApp && !inApp.isDestroyed()) return mainWindowRef()
+  return alive(host) ? host : null
+}
 let opener: ((folder: string) => void) | null = null
 let zoom = 1 // below 1: a desktop-width layout, shrunk to fit the panel
 let phone = false // phone view: no scrollbars, and a fingertip instead of the arrow
@@ -766,7 +782,7 @@ async function applyTouch(wc: Electron.WebContents): Promise<void> {
 
 // Add or take away the phone-view style on the page that's showing
 async function applyPhoneStyle(): Promise<void> {
-  const wc = site?.webContents
+  const wc = pageWc()
   if (!wc || wc.isDestroyed()) return
   await applyTouch(wc)
   if (phoneCss) {
@@ -788,6 +804,21 @@ export function attachPreviewHost(win: BrowserWindow, open: (folder: string) => 
     site = null
     shownUrl = null
   }
+}
+
+// The main window may show a project's page in a <webview> (its Site view), and
+// nothing else: locked down, in the preview's own storage, local addresses only
+export function guardWebviews(win: BrowserWindow): void {
+  win.webContents.on('will-attach-webview', (e, prefs, params) => {
+    delete prefs.preload
+    prefs.nodeIntegration = false
+    prefs.nodeIntegrationInSubFrames = false
+    prefs.contextIsolation = true
+    prefs.sandbox = true
+    prefs.webSecurity = true
+    params.partition = 'preview'
+    if (!LOCAL_ADDRESS.test(params.src ?? '')) e.preventDefault()
+  })
 }
 
 // The windows allowed to show and steer the preview: the quick tab and the main window
@@ -819,7 +850,7 @@ function hostTo(win: BrowserWindow): void {
 // ───── Point and change ─────
 
 function send(channel: string, data: unknown): void {
-  if (alive(host)) host.webContents.send(channel, data)
+  pageHost()?.webContents.send(channel, data)
 }
 
 type ChangeResult =
@@ -940,12 +971,12 @@ function holdKeys(wc: Electron.WebContents): void {
 }
 
 function startHold(): void {
-  const wc = site?.webContents
-  if (!wc || !viewState()?.url || !alive(host)) return
+  const wc = pageWc()
+  if (!wc || !viewState()?.url || !pageHost()) return
   holding = true
   send('preview:hold', true) // the bar starts recording
   wc.focus()
-  void pointAndAsk(wc, zoom, siteDir(), true).then(async (s) => {
+  void pointAndAsk(wc, wc.getZoomFactor(), siteDir(), true).then(async (s) => {
     const result = s ? await makeChange(wc, s) : null
     send('preview:point-result', result)
   })
@@ -980,22 +1011,10 @@ function publishSoon(): void {
   }, 250)
 }
 
-function ensureSite(): WebContentsView | null {
-  if (!alive(host)) return null
-  if (site) return site
-  const view = new WebContentsView({
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      partition: 'preview'
-    }
-  })
-  view.setBorderRadius(14)
-  view.setBackgroundColor('#ffffffff')
-  view.setVisible(false)
-  host.contentView.addChildView(view)
-  const wc = view.webContents
+// How a page showing the project behaves: keys, links, errors, where it is
+function wire(wc: Electron.WebContents): void {
+  if (wired.has(wc)) return
+  wired.add(wc)
   holdKeys(wc)
   // Links that leave the project open in the normal browser
   wc.setWindowOpenHandler(({ url }) => {
@@ -1029,7 +1048,7 @@ function ensureSite(): WebContentsView | null {
   wc.on('did-navigate', (_e, url) => moved(url))
   wc.on('did-navigate-in-page', (_e, url, isMain) => isMain && moved(url))
   wc.on('did-finish-load', () => {
-    wc.setZoomFactor(zoom)
+    if (wc === site?.webContents) wc.setZoomFactor(zoom) // the Site view sets its own
     phoneCss = null // a new page: the old style went with the old one
     void applyPhoneStyle()
   })
@@ -1038,6 +1057,24 @@ function ensureSite(): WebContentsView | null {
     runs.get(current ?? '')?.error(`The page didn't load (${desc}) at ${url}`)
     publishSoon()
   })
+}
+
+function ensureSite(): WebContentsView | null {
+  if (!alive(host)) return null
+  if (site) return site
+  const view = new WebContentsView({
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      partition: 'preview'
+    }
+  })
+  view.setBorderRadius(14)
+  view.setBackgroundColor('#ffffffff')
+  view.setVisible(false)
+  host.contentView.addChildView(view)
+  wire(view.webContents)
   site = view
   return view
 }
@@ -1248,24 +1285,27 @@ export function registerPreviewIpc(): void {
   )
   ipcMain.handle('preview:get', () => viewState())
   ipcMain.handle('preview:page', () => pageUrl)
-  // A picture of the page, shown in its place while something covers it (a
-  // panel, a menu or a hover label can't be drawn over the page itself)
-  ipcMain.handle('preview:snapshot', async (e) => {
-    const wc = site?.webContents
-    if (!trusted(e) || !wc || wc.isDestroyed() || !site?.getVisible()) return null
-    try {
-      const img = await wc.capturePage()
-      return img.isEmpty() ? null : `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}`
-    } catch {
-      return null
+  // The Site view's <webview>: its page is the one in use while it shows (null: gone)
+  ipcMain.on('preview:in-app', (e, id: unknown) => {
+    const main = mainWindowRef()
+    if (!main || e.sender !== main.webContents) return
+    if (typeof id !== 'number') {
+      inAppOn = false
+      return
     }
+    const wc = webContents.fromId(id)
+    if (!wc || wc.getType() !== 'webview' || wc.hostWebContents !== main.webContents) return
+    wire(wc)
+    inApp = wc
+    inAppOn = true
+    void applyPhoneStyle()
   })
   // The address bar: a page of the project (a path like /about, or its full
   // address). Anywhere else on the web opens in the normal browser.
   ipcMain.handle('preview:go', (e, text: unknown) => {
     if (!trusted(e)) return { ok: false, message: 'Not allowed' }
     const base = viewState()?.url
-    const wc = site?.webContents
+    const wc = pageWc()
     const typed = String(text ?? '').trim()
     if (!base || !wc || wc.isDestroyed()) return { ok: false, message: 'Start the site first' }
     if (!typed) return { ok: false, message: 'Type a page, like /about' }
@@ -1315,7 +1355,7 @@ export function registerPreviewIpc(): void {
   ipcMain.on('preview:zoom', (e, f: unknown) => {
     if (!trusted(e) || typeof f !== 'number') return
     zoom = Math.max(0.25, Math.min(1, f))
-    site?.webContents.setZoomFactor(zoom)
+    if (BrowserWindow.fromWebContents(e.sender) === quickHost) site?.webContents.setZoomFactor(zoom)
   })
   ipcMain.on('preview:phone', (e, on: unknown) => {
     if (!trusted(e)) return
@@ -1326,17 +1366,17 @@ export function registerPreviewIpc(): void {
   // Point and change: draw on the preview, say what should change
   ipcMain.handle('preview:point', async (e) => {
     if (!trusted(e)) return null
-    const wc = site?.webContents
+    const wc = pageWc()
     if (!wc || !viewState()?.url) throw new Error('Start the preview first')
     wc.focus()
-    const s = await pointAndAsk(wc, zoom, siteDir())
+    const s = await pointAndAsk(wc, wc.getZoomFactor(), siteDir())
     return s ? makeChange(wc, s) : null
   })
 
   // The same while holding Ctrl+Alt: the bar records what's said, the page draws
   ipcMain.handle('preview:hold-audio', async (e, audio: unknown, mime: unknown) => {
     if (!trusted(e)) return
-    const wc = site?.webContents
+    const wc = pageWc()
     if (!wc) return
     const bytes = audio instanceof Uint8Array ? audio : null
     let text = ''
@@ -1385,15 +1425,15 @@ export function registerPreviewIpc(): void {
     const run = current ? runs.get(current) : undefined
     switch (a?.type) {
       case 'reload':
-        site?.webContents.reloadIgnoringCache()
+        pageWc()?.reloadIgnoringCache()
         break
       case 'back': {
-        const h = site?.webContents.navigationHistory
+        const h = pageWc()?.navigationHistory
         if (h?.canGoBack()) h.goBack()
         break
       }
       case 'forward': {
-        const h = site?.webContents.navigationHistory
+        const h = pageWc()?.navigationHistory
         if (h?.canGoForward()) h.goForward()
         break
       }
